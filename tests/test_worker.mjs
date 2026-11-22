@@ -535,7 +535,7 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
     "SHA-256",
     new TextEncoder().encode(body),
   )), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  const signed = [timestamp, nonce, "POST", "/bridge/pull", bodyHash].join("\\n");
+  const signed = [timestamp, nonce, "POST", "/bridge/pull", bodyHash].join("\n");
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(bridgeEnv.BRIDGE_SHARED_SECRET),
@@ -566,6 +566,6 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
   const claim = statements.find((item) => item.sql.includes("UPDATE telegram_jobs SET state='leased'"));
   assert.ok(quarantine, "expired sending jobs must be quarantined");
   assert.ok(claim, "pending or expired leased jobs may be claimed");
-  assert.match(claim.sql, /state='pending' OR \\(state='leased' AND lease_until < unixepoch\\)/);
+  assert.ok(claim.sql.includes("state='pending' OR (state='leased' AND lease_until < unixepoch())"));
   assert.doesNotMatch(claim.sql, /state='sending'/);
 });
