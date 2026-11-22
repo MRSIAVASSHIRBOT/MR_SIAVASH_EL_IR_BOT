@@ -110,16 +110,36 @@ async function readBoundedJson(request) {
   }
 }
 
+class TelegramDeliveryError extends Error {
+  constructor(outcome) {
+    super("Telegram delivery did not return a confirmed success");
+    this.name = "TelegramDeliveryError";
+    this.outcome = outcome;
+  }
+}
+
+export function classifyTelegramDeliveryResponse(responseOk, data) {
+  if (data && data.ok === false) return "rejected";
+  if (!responseOk || !data || data.ok !== true) return "ambiguous";
+  return "delivered";
+}
+
 async function telegramCall(env, method, payload) {
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
-    redirect: "error",
-  });
+  let response;
+  try {
+    response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
+      redirect: "error",
+    });
+  } catch {
+    throw new TelegramDeliveryError("ambiguous");
+  }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.ok) throw new Error("Telegram API request failed");
+  const outcome = classifyTelegramDeliveryResponse(response.ok, data);
+  if (outcome !== "delivered") throw new TelegramDeliveryError(outcome);
   return data.result;
 }
 
@@ -334,8 +354,13 @@ async function bridgeSignatureValid(request, bodyBytes, env) {
 async function bridgePull(env) {
   const leaseToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const leaseHash = await sha256Hex(leaseToken);
+  // A worker may have stopped after Telegram accepted a reply but before D1
+  // recorded it. Never automatically replay an expired 'sending' job.
+  await env.DB.prepare(
+    "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()",
+  ).run();
   const job = await env.DB.prepare(
-    "UPDATE telegram_jobs SET state='leased', lease_until=unixepoch()+60, lease_token_hash=?, attempts=attempts+1, updated_at=unixepoch() WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE state='pending' OR (state IN ('leased','sending') AND lease_until < unixepoch()) ORDER BY created_at LIMIT 1) RETURNING job_id, chat_id, telegram_user_id, payload_ciphertext, attempts",
+    "UPDATE telegram_jobs SET state='leased', lease_until=unixepoch()+60, lease_token_hash=?, attempts=attempts+1, updated_at=unixepoch() WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE state='pending' OR (state='leased' AND lease_until < unixepoch()) ORDER BY created_at LIMIT 1) RETURNING job_id, chat_id, telegram_user_id, payload_ciphertext, attempts",
   ).bind(leaseHash).first();
   if (!job) return { job: null };
   try {
@@ -370,11 +395,18 @@ async function bridgeComplete(env, payload) {
   if (!claimed) return json({ error: "lease_not_valid" }, 409);
   try {
     await sendMessage(env, Number(claimed.chat_id), reply);
-  } catch {
+  } catch (error) {
+    const outcome = error instanceof TelegramDeliveryError ? error.outcome : "ambiguous";
+    if (outcome === "rejected") {
+      await env.DB.prepare(
+        "UPDATE telegram_jobs SET state='pending', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      ).bind(jobId, leaseHash).run();
+      return json({ error: "telegram_delivery_rejected" }, 503);
+    }
     await env.DB.prepare(
-      "UPDATE telegram_jobs SET state='pending', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
     ).bind(jobId, leaseHash).run();
-    return json({ error: "telegram_delivery_failed" }, 503);
+    return json({ error: "telegram_delivery_unknown" }, 503);
   }
   await env.DB.prepare(
     "UPDATE telegram_jobs SET state='done', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
