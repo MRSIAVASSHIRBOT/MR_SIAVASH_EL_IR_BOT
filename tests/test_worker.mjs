@@ -572,10 +572,8 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
 
 test("ambiguous direct webhook replies are quarantined and duplicate updates are acknowledged without resending", async () => {
   let state = null;
-  const dbTrace = [];
   const db = {
     prepare(sql) {
-      dbTrace.push(sql);
       return {
         bind(...values) {
           return {
