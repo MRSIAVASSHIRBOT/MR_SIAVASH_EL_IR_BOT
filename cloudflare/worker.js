@@ -199,7 +199,7 @@ function validateBridgeEnvironment(env) {
 async function claimUpdate(env, updateId) {
   await env.DB.prepare(
     "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()",
-  ).run();
+  ).bind().run();
   const result = await env.DB.prepare(
     "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at) VALUES (?, 'processing', unixepoch()+15, NULL) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15 WHERE telegram_processed_updates.state NOT IN ('done','delivery_unknown') AND telegram_processed_updates.lease_until < unixepoch() RETURNING update_id",
   ).bind(updateId).first();
@@ -370,7 +370,7 @@ async function bridgePull(env) {
   // recorded it. Never automatically replay an expired 'sending' job.
   await env.DB.prepare(
     "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()",
-  ).run();
+  ).bind().run();
   const job = await env.DB.prepare(
     "UPDATE telegram_jobs SET state='leased', lease_until=unixepoch()+60, lease_token_hash=?, attempts=attempts+1, updated_at=unixepoch() WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE state='pending' OR (state='leased' AND lease_until < unixepoch()) ORDER BY created_at LIMIT 1) RETURNING job_id, chat_id, telegram_user_id, payload_ciphertext, attempts",
   ).bind(leaseHash).first();
