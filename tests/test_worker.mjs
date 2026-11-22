@@ -572,8 +572,10 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
 
 test("ambiguous direct webhook replies are quarantined and duplicate updates are acknowledged without resending", async () => {
   let state = null;
+  const dbTrace = [];
   const db = {
     prepare(sql) {
+      dbTrace.push(sql);
       return {
         bind(...values) {
           return {
@@ -693,7 +695,7 @@ test("successful Telegram send followed by D1 finalization failure is never repl
   try {
     const env = { ...bridgeEnv, DB: db };
     const first = await worker.fetch(request(), env);
-    assert.equal(sendAttempts, 1, "the first webhook must reach Telegram exactly once");
+    assert.equal(sendAttempts, 1, `the first webhook must reach Telegram exactly once; state=${state}; SQL=${dbTrace.join(" | ")}`);
     assert.equal(first.status, 503);
     assert.equal(state, "sending", "a confirmed send with failed D1 finalization must retain its sending lease");
     const duplicate = await worker.fetch(request(), env);
