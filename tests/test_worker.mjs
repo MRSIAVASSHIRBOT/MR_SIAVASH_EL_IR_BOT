@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import worker, {
   constantTimeEqual,
   parseTelegramCommand,
+  classifyTelegramDeliveryResponse,
 } from "../cloudflare/worker.js";
 
 const bridgeEnv = {
@@ -496,4 +497,12 @@ test("/taskresult rejects invalid UUIDs without enqueueing a job", async () => {
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+test("Telegram delivery classification quarantines ambiguous API outcomes", () => {
+  assert.equal(classifyTelegramDeliveryResponse(true, { ok: true, result: { message_id: 1 } }), "delivered");
+  assert.equal(classifyTelegramDeliveryResponse(false, { ok: false, error_code: 400 }), "rejected");
+  assert.equal(classifyTelegramDeliveryResponse(false, null), "ambiguous");
+  assert.equal(classifyTelegramDeliveryResponse(true, null), "ambiguous");
+  assert.equal(classifyTelegramDeliveryResponse(true, { ok: false }), "rejected");
 });
