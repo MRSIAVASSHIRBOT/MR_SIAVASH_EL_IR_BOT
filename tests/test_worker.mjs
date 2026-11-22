@@ -638,6 +638,7 @@ test("ambiguous direct webhook replies are quarantined and duplicate updates are
 
 test("successful Telegram send followed by D1 finalization failure is never replayed", async () => {
   let state = null;
+  let leaseExpired = false;
   const dbTrace = [];
   const db = {
     prepare(sql) {
@@ -657,7 +658,7 @@ test("successful Telegram send followed by D1 finalization failure is never repl
               return null;
             },
             run: async () => {
-              if (sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE state='sending'")) state = "delivery_unknown";
+              if (state === "sending" && leaseExpired && sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE state='sending'")) state = "delivery_unknown";
               if (sql.includes("SET state='sending'")) state = "sending";
               if (sql.includes("processed_at=unixepoch()")) throw new Error("simulated D1 finalization failure");
               if (sql.includes("SET state='retry'") && sql.includes("state='processing'")) state = "retry";
@@ -699,8 +700,15 @@ test("successful Telegram send followed by D1 finalization failure is never repl
     assert.equal(first.status, 503);
     assert.equal(state, "sending", "a confirmed send with failed D1 finalization must retain its sending lease");
     const duplicate = await worker.fetch(request(), env);
-    assert.equal(duplicate.status, 200);
-    assert.deepEqual(await duplicate.json(), { ok: true, delivery_unknown: true });
+    assert.equal(duplicate.status, 503);
+    assert.deepEqual(await duplicate.json(), { error: "update_in_progress" });
+    assert.equal(state, "sending", "an active sending lease must not be quarantined early");
+    assert.equal(sendAttempts, 1);
+
+    leaseExpired = true;
+    const expiredDuplicate = await worker.fetch(request(), env);
+    assert.equal(expiredDuplicate.status, 200);
+    assert.deepEqual(await expiredDuplicate.json(), { ok: true, delivery_unknown: true });
     assert.equal(state, "delivery_unknown");
     assert.equal(sendAttempts, 1);
   } finally {
