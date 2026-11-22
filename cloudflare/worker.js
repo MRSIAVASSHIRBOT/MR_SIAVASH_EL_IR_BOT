@@ -219,8 +219,10 @@ async function completeUpdate(env, updateId) {
 }
 
 async function releaseUpdate(env, updateId) {
+  // Only failures before the Telegram send may safely release the update.
+  // Once state='sending', an unclassified failure must age into delivery_unknown.
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state IN ('processing','sending')",
+    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state='processing'",
   ).bind(updateId).run();
 }
 
@@ -489,9 +491,15 @@ export default {
               "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE update_id=? AND state='sending'",
             ).bind(update.update_id).run();
             return json({ ok: true, delivery_unknown: true });
-          } catch { /* return a retryable failure if quarantine could not be persisted */ }
+          } catch { /* leave sending leased; expiry quarantines it */ }
         }
-        if (claim === "claimed") {
+        if (claim === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "rejected") {
+          try {
+            await env.DB.prepare(
+              "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state='sending'",
+            ).bind(update.update_id).run();
+          } catch { /* leave sending leased; expiry quarantines it */ }
+        } else if (claim === "claimed") {
           try { await releaseUpdate(env, update.update_id); } catch { /* lease expires */ }
         }
         console.error(JSON.stringify({ event: "telegram_update_failed", update_id: update.update_id, reason: String(error?.message || "unknown").slice(0, 100) }));
