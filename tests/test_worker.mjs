@@ -506,3 +506,66 @@ test("Telegram delivery classification quarantines ambiguous API outcomes", () =
   assert.equal(classifyTelegramDeliveryResponse(true, null), "ambiguous");
   assert.equal(classifyTelegramDeliveryResponse(true, { ok: false }), "rejected");
 });
+
+test("bridge pull quarantines expired sending jobs and never reclaims them automatically", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              statements.push({ sql, values, method: "first" });
+              if (sql.includes("INSERT INTO bridge_nonces")) return { nonce_hash: "accepted" };
+              return null;
+            },
+            run: async () => {
+              statements.push({ sql, values, method: "run" });
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const body = "{}";
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = "test-nonce-value-with-more-than-20";
+  const bodyHash = Array.from(new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(body),
+  )), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const signed = [timestamp, nonce, "POST", "/bridge/pull", bodyHash].join("\\n");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(bridgeEnv.BRIDGE_SHARED_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signatureBytes = new Uint8Array(await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(signed),
+  ));
+  const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const response = await worker.fetch(new Request("https://worker.example/bridge/pull", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Bridge-Timestamp": timestamp,
+      "X-Bridge-Nonce": nonce,
+      "X-Bridge-Signature": signature,
+    },
+    body,
+  }), { ...bridgeEnv, DB: db });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { job: null });
+  const quarantine = statements.find((item) => item.sql.includes("SET state='delivery_unknown'"));
+  const claim = statements.find((item) => item.sql.includes("UPDATE telegram_jobs SET state='leased'"));
+  assert.ok(quarantine, "expired sending jobs must be quarantined");
+  assert.ok(claim, "pending or expired leased jobs may be claimed");
+  assert.match(claim.sql, /state='pending' OR \\(state='leased' AND lease_until < unixepoch\\)/);
+  assert.doesNotMatch(claim.sql, /state='sending'/);
+});
