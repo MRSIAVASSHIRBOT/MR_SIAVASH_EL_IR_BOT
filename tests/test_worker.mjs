@@ -635,3 +635,72 @@ test("ambiguous direct webhook replies are quarantined and duplicate updates are
     globalThis.fetch = previousFetch;
   }
 });
+
+test("successful Telegram send followed by D1 finalization failure is never replayed", async () => {
+  let state = null;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (state === null) {
+                  state = "processing";
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) return { state };
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE state='sending'")) state = "delivery_unknown";
+              if (sql.includes("SET state='sending'")) state = "sending";
+              if (sql.includes("SET state='done'")) throw new Error("simulated D1 finalization failure");
+              if (sql.includes("SET state='retry'") && sql.includes("state='processing'")) state = "retry";
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const request = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654322,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    const first = await worker.fetch(request(), env);
+    assert.equal(first.status, 503);
+    assert.equal(state, "sending", "a confirmed send with failed D1 finalization must retain its sending lease");
+    const duplicate = await worker.fetch(request(), env);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), { ok: true, delivery_unknown: true });
+    assert.equal(state, "delivery_unknown");
+    assert.equal(sendAttempts, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
