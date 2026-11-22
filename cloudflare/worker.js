@@ -143,7 +143,12 @@ async function telegramCall(env, method, payload) {
   return data.result;
 }
 
-async function sendMessage(env, chatId, text) {
+async function sendMessage(env, chatId, text, updateId = null) {
+  if (Number.isSafeInteger(updateId)) {
+    await env.DB.prepare(
+      "UPDATE telegram_processed_updates SET state='sending', lease_until=unixepoch()+15 WHERE update_id=? AND state='processing'",
+    ).bind(updateId).run();
+  }
   await telegramCall(env, "sendMessage", {
     chat_id: chatId,
     text: String(text).slice(0, 4000),
@@ -192,25 +197,30 @@ function validateBridgeEnvironment(env) {
 }
 
 async function claimUpdate(env, updateId) {
+  await env.DB.prepare(
+    "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()",
+  ).run();
   const result = await env.DB.prepare(
-    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at) VALUES (?, 'processing', unixepoch()+15, NULL) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15 WHERE telegram_processed_updates.state != 'done' AND telegram_processed_updates.lease_until < unixepoch() RETURNING update_id",
+    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at) VALUES (?, 'processing', unixepoch()+15, NULL) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15 WHERE telegram_processed_updates.state NOT IN ('done','delivery_unknown') AND telegram_processed_updates.lease_until < unixepoch() RETURNING update_id",
   ).bind(updateId).first();
   if (result) return "claimed";
   const existing = await env.DB.prepare(
     "SELECT state FROM telegram_processed_updates WHERE update_id = ?",
   ).bind(updateId).first();
-  return existing?.state === "done" ? "done" : "busy";
+  if (existing?.state === "done") return "done";
+  if (existing?.state === "delivery_unknown") return "unknown";
+  return "busy";
 }
 
 async function completeUpdate(env, updateId) {
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='done', lease_until=0, processed_at=unixepoch() WHERE update_id=?",
+    "UPDATE telegram_processed_updates SET state='done', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state IN ('processing','sending')",
   ).bind(updateId).run();
 }
 
 async function releaseUpdate(env, updateId) {
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state='processing'",
+    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state IN ('processing','sending')",
   ).bind(updateId).run();
 }
 
@@ -236,63 +246,63 @@ async function handleTelegramMessage(env, update) {
   const text = typeof message.text === "string" ? message.text.trim() : "";
   const { command, args } = parseTelegramCommand(text);
   if (command === "/start") {
-    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات جفت‌سازی /pairinfo و برای اتصال /pair CODE را بفرست.");
+    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات جفت‌سازی /pairinfo و برای اتصال /pair CODE را بفرست.", update.update_id);
     return;
   }
   if (command === "/help") {
-    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — اطلاعات جفت‌سازی\n/pair CODE — جفت‌سازی با HUB محلی\n/status — وضعیت HUB\n/tasks — فهرست کارها (در صورت داشتن مجوز)\n/task TYPE | DESCRIPTION — ثبت کار از مسیر سیاست HUB (نیازمند tasks:create)\n/taskresult UUID — دریافت نتیجه نهایی کار (نیازمند tasks:result)");
+    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — اطلاعات جفت‌سازی\n/pair CODE — جفت‌سازی با HUB محلی\n/status — وضعیت HUB\n/tasks — فهرست کارها (در صورت داشتن مجوز)\n/task TYPE | DESCRIPTION — ثبت کار از مسیر سیاست HUB (نیازمند tasks:create)\n/taskresult UUID — دریافت نتیجه نهایی کار (نیازمند tasks:result)", update.update_id);
     return;
   }
   if (command === "/id") {
-    await sendMessage(env, chatId, `شناسهٔ عددی تلگرام شما: ${userId}`);
+    await sendMessage(env, chatId, `شناسهٔ عددی تلگرام شما: ${userId}`, update.update_id);
     return;
   }
   if (command === "/pairinfo") {
     const clientId = String(env.HUB_CLIENT_ID || HUB_CLIENT_ID_DEFAULT);
     if (!CLIENT_ID_PATTERN.test(clientId)) {
-      await sendMessage(env, chatId, "شناسهٔ کلاینت در Worker معتبر نیست؛ تنظیمات سرویس را بررسی کن.");
+      await sendMessage(env, chatId, "شناسهٔ کلاینت در Worker معتبر نیست؛ تنظیمات سرویس را بررسی کن.", update.update_id);
       return;
     }
-    await sendMessage(env, chatId, `شناسه تلگرام: ${userId}\nشناسه کلاینت HUB: ${clientId}\nسطح دسترسی پیشنهادی: status:read`);
+    await sendMessage(env, chatId, `شناسه تلگرام: ${userId}\nشناسه کلاینت HUB: ${clientId}\nسطح دسترسی پیشنهادی: status:read`, update.update_id);
     return;
   }
   if (command === "/pair") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.");
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
       return;
     }
     if (args.length !== 1 || args[0].length < 32 || args[0].length > 128) {
-      await sendMessage(env, chatId, "فرمت صحیح: /pair کد_یک‌بارمصرف");
+      await sendMessage(env, chatId, "فرمت صحیح: /pair کد_یک‌بارمصرف", update.update_id);
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: "pair", pairing_code: args[0] });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.");
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
   if (command === "/status" || command === "/tasks") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.");
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: command.slice(1) });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.");
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
   if (command === "/task") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.");
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
       return;
     }
     const input = args.join(" ");
     const separator = input.indexOf("|");
     if (separator < 1) {
-      await sendMessage(env, chatId, "فرمت صحیح: /task نوع.کار | شرح کار");
+      await sendMessage(env, chatId, "فرمت صحیح: /task نوع.کار | شرح کار", update.update_id);
       return;
     }
     const taskType = input.slice(0, separator).trim();
     const description = input.slice(separator + 1).trim();
     if (!/^[A-Za-z0-9_.-]{1,80}$/.test(taskType) || !description || description.length > 500) {
-      await sendMessage(env, chatId, "نوع کار باید ۱ تا ۸۰ نویسهٔ لاتین معتبر و شرح کار ۱ تا ۵۰۰ نویسه باشد.");
+      await sendMessage(env, chatId, "نوع کار باید ۱ تا ۸۰ نویسهٔ لاتین معتبر و شرح کار ۱ تا ۵۰۰ نویسه باشد.", update.update_id);
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, {
@@ -301,27 +311,27 @@ async function handleTelegramMessage(env, update) {
       description,
       idempotency_key: "telegram-update-" + update.update_id,
     });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.");
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
   if (command === "/taskresult") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.");
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
       return;
     }
     const taskId = args.length === 1 ? args[0] : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(taskId)) {
-      await sendMessage(env, chatId, "فرمت صحیح: /taskresult شناسه-کامل-کار");
+      await sendMessage(env, chatId, "فرمت صحیح: /taskresult شناسه-کامل-کار", update.update_id);
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, {
       command: "task_result",
       task_id: taskId,
     });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.");
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
-  await sendMessage(env, chatId, "این فرمان در نسخه فعلی پشتیبانی نمی‌شود. برای راهنما /help را بفرست.");
+  await sendMessage(env, chatId, "این فرمان در نسخه فعلی پشتیبانی نمی‌شود. برای راهنما /help را بفرست.", update.update_id);
 }
 
 async function bridgeSignatureValid(request, bodyBytes, env) {
@@ -467,11 +477,20 @@ export default {
       try {
         claim = await claimUpdate(env, update.update_id);
         if (claim === "done") return json({ ok: true, duplicate: true });
+        if (claim === "unknown") return json({ ok: true, delivery_unknown: true });
         if (claim === "busy") return json({ error: "update_in_progress" }, 503);
         await handleTelegramMessage(env, update);
         await completeUpdate(env, update.update_id);
         return json({ ok: true });
       } catch (error) {
+        if (claim === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "ambiguous") {
+          try {
+            await env.DB.prepare(
+              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE update_id=? AND state='sending'",
+            ).bind(update.update_id).run();
+            return json({ ok: true, delivery_unknown: true });
+          } catch { /* return a retryable failure if quarantine could not be persisted */ }
+        }
         if (claim === "claimed") {
           try { await releaseUpdate(env, update.update_id); } catch { /* lease expires */ }
         }
