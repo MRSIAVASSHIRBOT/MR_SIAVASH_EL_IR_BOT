@@ -715,3 +715,78 @@ test("successful Telegram send followed by D1 finalization failure is never repl
     globalThis.fetch = previousFetch;
   }
 });
+
+
+test("explicit Telegram rejection releases a webhook update for a safe retry", async () => {
+  let state = null;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (state === null || state === "retry") {
+                  state = "processing";
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) return { state };
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("SET state='sending'")) state = "sending";
+              if (sql.includes("SET state='retry'") && sql.includes("WHERE state='sending'")) state = "retry";
+              if (sql.includes("SET state='done'")) state = "done";
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    const payload = sendAttempts === 1
+      ? { ok: false, error_code: 429, description: "Too Many Requests" }
+      : { ok: true, result: { message_id: 100 } };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const request = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654323,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    const rejected = await worker.fetch(request(), env);
+    assert.equal(rejected.status, 503);
+    assert.deepEqual(await rejected.json(), { error: "temporary_failure" });
+    assert.equal(state, "retry");
+    assert.equal(sendAttempts, 1);
+
+    const retried = await worker.fetch(request(), env);
+    assert.equal(retried.status, 200);
+    assert.deepEqual(await retried.json(), { ok: true });
+    assert.equal(state, "done");
+    assert.equal(sendAttempts, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
