@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS telegram_sessions (
 
 CREATE TABLE IF NOT EXISTS telegram_processed_updates (
     update_id INTEGER PRIMARY KEY,
-    state TEXT NOT NULL CHECK (state IN ('processing', 'retry', 'done')),
+    state TEXT NOT NULL CHECK (state IN ('processing', 'retry', 'sending', 'delivery_unknown', 'done')),
     lease_until INTEGER NOT NULL,
     processed_at INTEGER
 );
