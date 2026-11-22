@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS telegram_jobs (
     chat_id INTEGER NOT NULL,
     telegram_user_id INTEGER NOT NULL,
     payload_ciphertext TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'leased', 'sending', 'done')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'leased', 'sending', 'delivery_unknown', 'done')),
     lease_until INTEGER NOT NULL DEFAULT 0,
     lease_token_hash TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
