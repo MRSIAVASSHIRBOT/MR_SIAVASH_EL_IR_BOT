@@ -569,3 +569,69 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
   assert.ok(claim.sql.includes("state='pending' OR (state='leased' AND lease_until < unixepoch())"));
   assert.doesNotMatch(claim.sql, /state='sending'/);
 });
+
+test("ambiguous direct webhook replies are quarantined and duplicate updates are acknowledged without resending", async () => {
+  let state = null;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (state === null) {
+                  state = "processing";
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) return { state };
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("SET state='sending'")) state = "sending";
+              if (sql.includes("SET state='delivery_unknown'")) state = "delivery_unknown";
+              if (sql.includes("SET state='done'")) state = "done";
+              if (sql.includes("SET state='retry'")) state = "retry";
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    throw new TypeError("simulated transport timeout");
+  };
+  const request = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654321,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    const first = await worker.fetch(request(), env);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { ok: true, delivery_unknown: true });
+    assert.equal(state, "delivery_unknown");
+    const duplicate = await worker.fetch(request(), env);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), { ok: true, delivery_unknown: true });
+    assert.equal(sendAttempts, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
