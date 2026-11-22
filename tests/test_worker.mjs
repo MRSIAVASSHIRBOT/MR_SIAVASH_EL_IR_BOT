@@ -590,7 +590,7 @@ test("ambiguous direct webhook replies are quarantined and duplicate updates are
             },
             run: async () => {
               if (sql.includes("SET state='sending'")) state = "sending";
-              if (sql.includes("SET state='delivery_unknown'")) state = "delivery_unknown";
+              if (sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE update_id=?")) state = "delivery_unknown";
               if (sql.includes("SET state='done'")) state = "done";
               if (sql.includes("SET state='retry'")) state = "retry";
               return { success: true };
