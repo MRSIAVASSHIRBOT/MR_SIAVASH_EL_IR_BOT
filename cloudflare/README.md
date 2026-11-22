@@ -158,7 +158,10 @@ The Worker registers only its own pinned HTTPS webhook URL, keeps pending Telegr
 - The Worker authenticates the Telegram webhook secret and restricts processing to the configured owner in private chats.
 - Bridge HMAC authentication uses short timestamp windows and one-time nonces.
 - D1 stores encrypted command payloads, hashed nonces, and hashed lease tokens.
-- Delivery is at-least-once across network failure windows; an ambiguous Telegram timeout can cause a repeated reply. Update IDs and job leases prevent ordinary duplicate processing.
+- Telegram reply delivery is not exactly-once. A confirmed Telegram API rejection returns the job to `pending` for retry; a transport error, timeout, malformed response, or expired `sending` lease moves it to `delivery_unknown` and is never automatically replayed.
+- `delivery_unknown` means Telegram may or may not have accepted the reply. Inspect the Telegram conversation before any manual retry; retrying can create a duplicate. Do not clear this state automatically.
+- Existing D1 databases must apply `cloudflare/migrations/0002_delivery_unknown.sql` before deploying the Worker version that writes the new state. Take a D1 backup first and inspect the migration result. Updating `schema.sql` alone does not migrate an existing database.
+- The migration preserves existing rows and indexes. For rollback, roll back the Worker code but keep the expanded D1 state constraint; do not rebuild the old constraint while any `delivery_unknown` rows exist. Resolve/quarantine those rows explicitly before any schema rollback.
 - A deployed Worker is not the same as a configured bot. Verify webhook registration, local Keyring availability, owner pairing, and a real private-chat round trip before calling the service live.
 
 ## Health and readiness probes
