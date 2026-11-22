@@ -1,3 +1,21 @@
+-- Extend update processing with a durable sending/quarantine state.
+CREATE TABLE telegram_processed_updates_new (
+    update_id INTEGER PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('processing', 'retry', 'sending', 'delivery_unknown', 'done')),
+    lease_until INTEGER NOT NULL,
+    processed_at INTEGER
+);
+
+INSERT INTO telegram_processed_updates_new (update_id, state, lease_until, processed_at)
+SELECT update_id, state, lease_until, processed_at
+FROM telegram_processed_updates;
+
+DROP TABLE telegram_processed_updates;
+ALTER TABLE telegram_processed_updates_new RENAME TO telegram_processed_updates;
+
+CREATE INDEX IF NOT EXISTS idx_telegram_processed_updates_processed_at
+    ON telegram_processed_updates (processed_at);
+
 -- Rebuild telegram_jobs to add a durable quarantine state for uncertain
 -- Telegram send outcomes. Existing jobs and lease metadata are preserved.
 CREATE TABLE telegram_jobs_new (
