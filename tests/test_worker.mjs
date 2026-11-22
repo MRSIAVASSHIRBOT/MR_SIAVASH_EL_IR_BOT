@@ -640,8 +640,10 @@ test("ambiguous direct webhook replies are quarantined and duplicate updates are
 
 test("successful Telegram send followed by D1 finalization failure is never replayed", async () => {
   let state = null;
+  const dbTrace = [];
   const db = {
     prepare(sql) {
+      dbTrace.push(sql);
       return {
         bind(...values) {
           return {
