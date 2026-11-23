@@ -264,15 +264,23 @@ async function claimUpdate(env, updateId) {
   await env.DB.prepare(
     "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()",
   ).bind().run();
+  await env.DB.prepare(
+    "UPDATE telegram_processed_updates SET state='expired', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()",
+  ).bind().run();
+  await env.DB.prepare(
+    "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()",
+  ).bind(MAX_DELIVERY_ATTEMPTS).run();
   const result = await env.DB.prepare(
-    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at) VALUES (?, 'processing', unixepoch()+15, NULL) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15 WHERE telegram_processed_updates.state NOT IN ('done','delivery_unknown') AND telegram_processed_updates.lease_until < unixepoch() RETURNING update_id",
-  ).bind(updateId).first();
+    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at, attempts, expires_at) VALUES (?, 'processing', unixepoch()+15, NULL, 1, unixepoch()+?) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15, attempts=telegram_processed_updates.attempts+1 WHERE telegram_processed_updates.state IN ('processing','retry') AND telegram_processed_updates.lease_until < unixepoch() AND telegram_processed_updates.expires_at > unixepoch() AND telegram_processed_updates.attempts < ? RETURNING update_id",
+  ).bind(updateId, UPDATE_TTL_SECONDS, MAX_DELIVERY_ATTEMPTS).first();
   if (result) return "claimed";
   const existing = await env.DB.prepare(
     "SELECT state FROM telegram_processed_updates WHERE update_id = ?",
   ).bind(updateId).first();
   if (existing?.state === "done") return "done";
   if (existing?.state === "delivery_unknown") return "unknown";
+  if (existing?.state === "failed") return "failed";
+  if (existing?.state === "expired") return "expired";
   return "busy";
 }
 
@@ -282,20 +290,26 @@ async function completeUpdate(env, updateId) {
   ).bind(updateId).run();
 }
 
-async function releaseUpdate(env, updateId) {
-  // Only failures before the Telegram send may safely release the update.
-  // Once state='sending', an unclassified failure must age into delivery_unknown.
+async function releaseUpdate(env, updateId, attempts = 1) {
+  // A failure before the send can be retried; a started send is never released.
+  if (attempts >= MAX_DELIVERY_ATTEMPTS) {
+    await env.DB.prepare(
+      "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state='processing'",
+    ).bind(updateId).run();
+    return;
+  }
+  const delay = retryDelaySeconds(attempts);
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state='processing'",
-  ).bind(updateId).run();
+    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+? WHERE update_id=? AND state='processing'",
+  ).bind(delay, updateId).run();
 }
 
 async function enqueueJob(env, updateId, chatId, userId, payload) {
   const encrypted = await encryptPayload(payload, env);
   const jobId = crypto.randomUUID();
   const inserted = await env.DB.prepare(
-    "INSERT OR IGNORE INTO telegram_jobs (job_id, update_id, chat_id, telegram_user_id, payload_ciphertext, state, lease_until, lease_token_hash, attempts, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'pending', 0, NULL, 0, unixepoch(), unixepoch() WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE state IN ('pending','leased','sending')) < 1000",
-  ).bind(jobId, updateId, chatId, userId, encrypted).run();
+    "INSERT OR IGNORE INTO telegram_jobs (job_id, update_id, chat_id, telegram_user_id, payload_ciphertext, state, lease_until, lease_token_hash, attempts, created_at, updated_at, available_at, expires_at, last_error) SELECT ?, ?, ?, ?, ?, 'pending', 0, NULL, 0, unixepoch(), unixepoch(), unixepoch(), unixepoch()+?, NULL WHERE (SELECT COUNT(*) FROM telegram_jobs WHERE state IN ('pending','leased','sending','delivery_unknown')) < 1000",
+  ).bind(jobId, updateId, chatId, userId, encrypted, JOB_TTL_SECONDS).run();
   if (Number(inserted.meta?.changes || 0) > 0) return true;
   const existing = await env.DB.prepare("SELECT job_id FROM telegram_jobs WHERE update_id = ?").bind(updateId).first();
   return Boolean(existing);
