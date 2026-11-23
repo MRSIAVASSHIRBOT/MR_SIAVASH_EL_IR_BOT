@@ -508,9 +508,7 @@ async function bridgeComplete(env, payload) {
   const jobId = typeof payload.job_id === "string" ? payload.job_id : "";
   const leaseToken = typeof payload.lease_token === "string" ? payload.lease_token : "";
   const reply = typeof payload.reply === "string" ? payload.reply : "";
-  let replyUnits = 0;
-  try { replyUnits = new TextEncoder().encode(reply).length; } catch { /* validated below */ }
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId) || leaseToken.length !== 64 || !/^[a-f0-9]{64}$/i.test(leaseToken) || !reply.trim() || replyUnits > 16000) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId) || leaseToken.length !== 64 || !/^[a-f0-9]{64}$/i.test(leaseToken) || !reply.trim() || reply.length > 3900) {
     return json({ error: "invalid_completion" }, 400);
   }
   const leaseHash = await sha256Hex(leaseToken);
@@ -527,12 +525,22 @@ async function bridgeComplete(env, payload) {
   } catch (error) {
     const outcome = error instanceof TelegramDeliveryError ? error.outcome : "ambiguous";
     const attempts = Number(claimed.attempts || 1);
-    if (outcome === "rejected" && error.telegramErrorCode === 429 && attempts < MAX_DELIVERY_ATTEMPTS) {
+    const retryableRejection = outcome === "rejected" && (
+      error.telegramErrorCode === 429
+      || (error.httpStatus !== null && error.httpStatus >= 500)
+      || (error.telegramErrorCode !== null && error.telegramErrorCode >= 500)
+    );
+    if (retryableRejection && attempts < MAX_DELIVERY_ATTEMPTS) {
       const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
+      const rateLimited = error.telegramErrorCode === 429;
       await env.DB.prepare(
-        "UPDATE telegram_jobs SET state='pending', available_at=unixepoch()+?, lease_until=0, lease_token_hash=NULL, last_error='telegram_rate_limited', updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
-      ).bind(delay, jobId, leaseHash).run();
-      return json({ error: "telegram_rate_limited", retry_after: delay }, 503, { "retry-after": String(delay) });
+        "UPDATE telegram_jobs SET state='pending', available_at=unixepoch()+?, lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      ).bind(delay, rateLimited ? "telegram_rate_limited" : "telegram_server_error", jobId, leaseHash).run();
+      return json(
+        { error: rateLimited ? "telegram_rate_limited" : "telegram_temporary_error", retry_after: delay },
+        503,
+        { "retry-after": String(delay) },
+      );
     }
     if (outcome === "rejected") {
       await env.DB.prepare(
@@ -635,12 +643,16 @@ export default {
               "SELECT attempts FROM telegram_processed_updates WHERE update_id=?",
             ).bind(update.update_id).first();
             const attempts = Number(attempt?.attempts || 1);
-            if (error.telegramErrorCode === 429 && attempts < MAX_DELIVERY_ATTEMPTS) {
+            const retryableRejection = error.telegramErrorCode === 429
+              || (error.httpStatus !== null && error.httpStatus >= 500)
+              || (error.telegramErrorCode !== null && error.telegramErrorCode >= 500);
+            if (retryableRejection && attempts < MAX_DELIVERY_ATTEMPTS) {
               const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
+              const reason = error.telegramErrorCode === 429 ? "rate_limited" : "telegram_server_error";
               await env.DB.prepare(
                 "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+? WHERE update_id=? AND state='sending'",
               ).bind(delay, update.update_id).run();
-              console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason: "rate_limited" }));
+              console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason }));
               return json({ error: "temporary_failure" }, 503, { "retry-after": String(delay) });
             }
             await env.DB.prepare(
@@ -672,7 +684,8 @@ export default {
         if (url.pathname === "/bridge/pull") return json(await bridgePull(env));
         return await bridgeComplete(env, parsed.value);
       } catch (error) {
-        console.error(JSON.stringify({ event: "bridge_request_failed", route: url.pathname, reason: String(error?.message || "unknown").slice(0, 100) }));
+        const reason = error instanceof TelegramDeliveryError ? error.errorKind : "internal_error";
+        console.error(JSON.stringify({ event: "bridge_request_failed", route: url.pathname, reason }));
         return json({ error: "temporary_failure" }, 503);
       }
     }
@@ -691,7 +704,7 @@ export default {
       env.DB.prepare("UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error='retry_limit_reached', updated_at=unixepoch() WHERE state IN ('pending','leased') AND attempts >= ? AND available_at <= unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
       env.DB.prepare("DELETE FROM telegram_processed_updates WHERE state IN ('done','failed','expired') AND processed_at < unixepoch()-2592000").run(),
       env.DB.prepare("DELETE FROM telegram_jobs WHERE state IN ('done','failed','expired') AND updated_at < unixepoch()-2592000").run(),
-      env.DB.prepare("DELETE FROM telegram_delivery_attempts WHERE started_at < unixepoch()-2592000").run(),
+      env.DB.prepare("DELETE FROM telegram_delivery_attempts WHERE started_at < unixepoch()-2592000 AND NOT EXISTS (SELECT 1 FROM telegram_jobs WHERE telegram_jobs.job_id=telegram_delivery_attempts.job_id AND telegram_jobs.state='delivery_unknown') AND NOT EXISTS (SELECT 1 FROM telegram_processed_updates WHERE telegram_processed_updates.update_id=telegram_delivery_attempts.update_id AND telegram_processed_updates.state='delivery_unknown')").run(),
       env.DB.prepare("DELETE FROM bridge_nonces WHERE expires_at < unixepoch()").run(),
     ]);
   },
