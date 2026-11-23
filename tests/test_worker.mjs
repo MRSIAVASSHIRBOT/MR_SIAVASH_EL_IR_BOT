@@ -4,6 +4,7 @@ import worker, {
   constantTimeEqual,
   parseTelegramCommand,
   classifyTelegramDeliveryResponse,
+  retryDelaySeconds,
 } from "../cloudflare/worker.js";
 
 const bridgeEnv = {
@@ -390,10 +391,8 @@ test("/task queues an encrypted policy-gated Hub request with a stable idempoten
     new Uint8Array(record.ciphertext),
   );
   assert.deepEqual(JSON.parse(new TextDecoder().decode(plaintext)), {
-    command: "task",
-    task_type: "analysis.summarize",
-    description: "Summarize the current project status",
-    idempotency_key: "telegram-update-12345",
+    command: "dispatch",
+    text: "/task analysis.summarize | Summarize the current project status",
   });
 });
 
@@ -462,8 +461,8 @@ test("/taskresult queues a scoped, encrypted result lookup for a validated UUID"
     new Uint8Array(record.ciphertext),
   );
   assert.deepEqual(JSON.parse(new TextDecoder().decode(plaintext)), {
-    command: "task_result",
-    task_id: "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
+    command: "dispatch",
+    text: "/taskresult c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
   });
 });
 
@@ -505,6 +504,13 @@ test("Telegram delivery classification quarantines ambiguous API outcomes", () =
   assert.equal(classifyTelegramDeliveryResponse(false, null), "ambiguous");
   assert.equal(classifyTelegramDeliveryResponse(true, null), "ambiguous");
   assert.equal(classifyTelegramDeliveryResponse(true, { ok: false }), "rejected");
+});
+
+test("Telegram retry policy honors bounded exponential backoff and Telegram retry_after", () => {
+  assert.equal(retryDelaySeconds(1), 1);
+  assert.equal(retryDelaySeconds(3), 4);
+  assert.equal(retryDelaySeconds(3, 9), 9);
+  assert.equal(retryDelaySeconds(9, 9000), 3600);
 });
 
 test("bridge pull quarantines expired sending jobs and never reclaims them automatically", async () => {
@@ -566,7 +572,10 @@ test("bridge pull quarantines expired sending jobs and never reclaims them autom
   const claim = statements.find((item) => item.sql.includes("UPDATE telegram_jobs SET state='leased'"));
   assert.ok(quarantine, "expired sending jobs must be quarantined");
   assert.ok(claim, "pending or expired leased jobs may be claimed");
-  assert.ok(claim.sql.includes("state='pending' OR (state='leased' AND lease_until < unixepoch())"));
+  assert.ok(claim.sql.includes("state='pending'"));
+  assert.ok(claim.sql.includes("state='leased'"));
+  assert.ok(claim.sql.includes("attempts < ?"));
+  assert.ok(claim.sql.includes("expires_at > unixepoch()"));
   assert.doesNotMatch(claim.sql, /state='sending'/);
 });
 
@@ -660,7 +669,9 @@ test("successful Telegram send followed by D1 finalization failure is never repl
             run: async () => {
               if (state === "sending" && leaseExpired && sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE state='sending'")) state = "delivery_unknown";
               if (sql.includes("SET state='sending'")) state = "sending";
-              if (sql.includes("processed_at=unixepoch()")) throw new Error("simulated D1 finalization failure");
+              if (sql.includes("SET state='done'") && sql.includes("processed_at=unixepoch()")) {
+                throw new Error("simulated D1 finalization failure");
+              }
               if (state === "processing" && sql.includes("SET state='retry'") && sql.includes("state='processing'")) state = "retry";
               return { success: true };
             },
@@ -751,7 +762,7 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
   globalThis.fetch = async () => {
     sendAttempts += 1;
     const payload = sendAttempts === 1
-      ? { ok: false, error_code: 429, description: "Too Many Requests" }
+      ? { ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 7 } }
       : { ok: true, result: { message_id: 100 } };
     return new Response(JSON.stringify(payload), {
       status: 200,
@@ -778,6 +789,7 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     const rejected = await worker.fetch(request(), env);
     assert.equal(rejected.status, 503);
     assert.deepEqual(await rejected.json(), { error: "temporary_failure" });
+    assert.equal(rejected.headers.get("retry-after"), "7");
     assert.equal(state, "retry");
     assert.equal(sendAttempts, 1);
 
