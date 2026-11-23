@@ -1,16 +1,21 @@
 const MAX_BODY_BYTES = 64 * 1024;
 const TELEGRAM_TIMEOUT_MS = 8000;
+const MAX_DELIVERY_ATTEMPTS = 8;
+const JOB_TTL_SECONDS = 7 * 24 * 60 * 60;
+const UPDATE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const DELIVERY_RETRY_MAX_SECONDS = 300;
 const HUB_CLIENT_ID_DEFAULT = "3a1c9d72-6f84-4b35-9e21-7d0c8a6f4b52";
 const TELEGRAM_WEBHOOK_URL = "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/telegram/webhook";
 const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function json(data, status = 200) {
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      ...extraHeaders,
     },
   });
 }
@@ -111,11 +116,52 @@ async function readBoundedJson(request) {
 }
 
 class TelegramDeliveryError extends Error {
-  constructor(outcome) {
+  constructor(outcome, details = {}) {
     super("Telegram delivery did not return a confirmed success");
     this.name = "TelegramDeliveryError";
     this.outcome = outcome;
+    this.httpStatus = Number.isInteger(details.httpStatus) ? details.httpStatus : null;
+    this.telegramErrorCode = Number.isInteger(details.telegramErrorCode) ? details.telegramErrorCode : null;
+    this.retryAfterSeconds = Number.isInteger(details.retryAfterSeconds)
+      ? Math.max(0, Math.min(details.retryAfterSeconds, 3600))
+      : null;
+    this.errorKind = typeof details.errorKind === "string" ? details.errorKind : "unknown";
   }
+}
+
+export function retryDelaySeconds(attemptNumber, retryAfterSeconds = null) {
+  const attempt = Number.isSafeInteger(attemptNumber) ? Math.max(1, attemptNumber) : 1;
+  const exponential = Math.min(2 ** Math.min(attempt - 1, 8), DELIVERY_RETRY_MAX_SECONDS);
+  const serverDelay = Number.isSafeInteger(retryAfterSeconds)
+    ? Math.max(0, Math.min(retryAfterSeconds, 3600))
+    : 0;
+  return Math.max(exponential, serverDelay);
+}
+
+async function recordDeliveryAttempt(env, context = {}) {
+  const attemptId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO telegram_delivery_attempts (attempt_id, update_id, job_id, channel, outcome, started_at) VALUES (?, ?, ?, ?, 'started', unixepoch())",
+  ).bind(
+    attemptId,
+    Number.isSafeInteger(context.updateId) ? context.updateId : null,
+    typeof context.jobId === "string" ? context.jobId : null,
+    context.channel === "bridge" ? "bridge" : "webhook",
+  ).run();
+  return attemptId;
+}
+
+async function finishDeliveryAttempt(env, attemptId, outcome, error = null) {
+  await env.DB.prepare(
+    "UPDATE telegram_delivery_attempts SET outcome=?, http_status=?, telegram_error_code=?, retry_after=?, error_kind=?, completed_at=unixepoch() WHERE attempt_id=? AND outcome='started'",
+  ).bind(
+    outcome,
+    error?.httpStatus ?? null,
+    error?.telegramErrorCode ?? null,
+    error?.retryAfterSeconds ?? null,
+    error?.errorKind ?? null,
+    attemptId,
+  ).run();
 }
 
 export function classifyTelegramDeliveryResponse(responseOk, data) {
