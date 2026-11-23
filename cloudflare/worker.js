@@ -636,10 +636,17 @@ export default {
   },
 
   async scheduled(_event, env) {
-    if (!env.DB) return;
+    if (!env.DB || typeof env.DB.prepare !== "function") return;
     await Promise.all([
-      env.DB.prepare("DELETE FROM telegram_processed_updates WHERE state='done' AND processed_at < unixepoch()-604800").run(),
-      env.DB.prepare("DELETE FROM telegram_jobs WHERE state='done' AND updated_at < unixepoch()-604800").run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='expired', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
+      env.DB.prepare("UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, last_error='expired_sending_lease', updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_jobs SET state='expired', lease_until=0, lease_token_hash=NULL, last_error='job_ttl_elapsed', updated_at=unixepoch() WHERE state IN ('pending','leased') AND expires_at <= unixepoch() AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error='retry_limit_reached', updated_at=unixepoch() WHERE state IN ('pending','leased') AND attempts >= ? AND available_at <= unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
+      env.DB.prepare("DELETE FROM telegram_processed_updates WHERE state IN ('done','failed','expired') AND processed_at < unixepoch()-2592000").run(),
+      env.DB.prepare("DELETE FROM telegram_jobs WHERE state IN ('done','failed','expired') AND updated_at < unixepoch()-2592000").run(),
+      env.DB.prepare("DELETE FROM telegram_delivery_attempts WHERE started_at < unixepoch()-2592000").run(),
       env.DB.prepare("DELETE FROM bridge_nonces WHERE expires_at < unixepoch()").run(),
     ]);
   },
