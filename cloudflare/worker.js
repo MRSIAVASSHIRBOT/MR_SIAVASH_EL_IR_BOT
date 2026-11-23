@@ -569,6 +569,8 @@ export default {
         claim = await claimUpdate(env, update.update_id);
         if (claim === "done") return json({ ok: true, duplicate: true });
         if (claim === "unknown") return json({ ok: true, delivery_unknown: true });
+        if (claim === "failed") return json({ ok: true, failed: true });
+        if (claim === "expired") return json({ ok: true, expired: true });
         if (claim === "busy") return json({ error: "update_in_progress" }, 503);
         await handleTelegramMessage(env, update);
         await completeUpdate(env, update.update_id);
@@ -584,14 +586,31 @@ export default {
         }
         if (claim === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "rejected") {
           try {
+            const attempt = await env.DB.prepare(
+              "SELECT attempts FROM telegram_processed_updates WHERE update_id=?",
+            ).bind(update.update_id).first();
+            const attempts = Number(attempt?.attempts || 1);
+            if (error.telegramErrorCode === 429 && attempts < MAX_DELIVERY_ATTEMPTS) {
+              const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
+              await env.DB.prepare(
+                "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+? WHERE update_id=? AND state='sending'",
+              ).bind(delay, update.update_id).run();
+              console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason: "rate_limited" }));
+              return json({ error: "temporary_failure" }, 503, { "retry-after": String(delay) });
+            }
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch() WHERE update_id=? AND state='sending'",
+              "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state='sending'",
             ).bind(update.update_id).run();
+            return json({ ok: true, failed: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
         } else if (claim === "claimed") {
-          try { await releaseUpdate(env, update.update_id); } catch { /* lease expires */ }
+          try {
+            const attempt = await env.DB.prepare("SELECT attempts FROM telegram_processed_updates WHERE update_id=?").bind(update.update_id).first();
+            await releaseUpdate(env, update.update_id, Number(attempt?.attempts || 1));
+          } catch { /* lease expires */ }
         }
-        console.error(JSON.stringify({ event: "telegram_update_failed", update_id: update.update_id, reason: String(error?.message || "unknown").slice(0, 100) }));
+        const reason = error instanceof TelegramDeliveryError ? error.errorKind : "internal_error";
+        console.error(JSON.stringify({ event: "telegram_update_failed", update_id: update.update_id, reason }));
         return json({ error: "temporary_failure" }, 503);
       }
     }
