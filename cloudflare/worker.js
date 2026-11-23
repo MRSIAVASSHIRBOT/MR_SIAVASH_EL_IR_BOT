@@ -341,7 +341,7 @@ async function claimUpdate(env, updateId) {
 async function completeUpdate(env, updateId, leaseToken) {
   const leaseHash = await sha256Hex(leaseToken);
   const result = await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='done', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND lease_token_hash=? AND state IN ('processing','sending') AND lease_until >= unixepoch() AND lease_until >= unixepoch()",
+    "UPDATE telegram_processed_updates SET state='done', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND lease_token_hash=? AND state IN ('processing','sending') AND lease_until >= unixepoch()",
   ).bind(updateId, leaseHash).run();
   return !result?.meta || Number(result.meta.changes) === 1;
 }
@@ -357,7 +357,7 @@ async function releaseUpdate(env, updateId, leaseToken, attempts = 1) {
   }
   const delay = retryDelaySeconds(attempts);
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='processing' AND lease_token_hash=?",
+    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='processing' AND lease_until >= unixepoch() AND lease_token_hash=?",
   ).bind(delay, updateId, leaseHash).run();
 }
 
@@ -681,7 +681,7 @@ export default {
         if (claimState === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "ambiguous") {
           try {
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_until >= unixepoch() AND lease_token_hash=?",
+              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_token_hash=?",
             ).bind(update.update_id, leaseHash).run();
             return json({ ok: true, delivery_unknown: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
@@ -699,13 +699,13 @@ export default {
               const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
               const reason = error.telegramErrorCode === 429 ? "rate_limited" : "telegram_server_error";
               await env.DB.prepare(
-                "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+                "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_until >= unixepoch() AND lease_token_hash=?",
               ).bind(delay, update.update_id, leaseHash).run();
               console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason }));
               return json({ error: "temporary_failure" }, 503, { "retry-after": String(delay) });
             }
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+              "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='sending' AND lease_until >= unixepoch() AND lease_token_hash=?",
             ).bind(update.update_id, leaseHash).run();
             return json({ ok: true, failed: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
