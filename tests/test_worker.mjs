@@ -349,7 +349,12 @@ function jobQueueDb(captured) {
               : null,
             run: async () => {
               if (sql.includes("INSERT OR IGNORE INTO telegram_jobs")) captured.push(values);
-              return { success: true, meta: { changes: sql.includes("INSERT OR IGNORE INTO telegram_jobs") ? 1 : 0 } };
+              const changes = sql.includes("INSERT OR IGNORE INTO telegram_jobs")
+                || sql.includes("UPDATE telegram_processed_updates SET state='sending'")
+                || sql.includes("UPDATE telegram_processed_updates SET state='done'")
+                ? 1
+                : 0;
+              return { success: true, meta: { changes } };
             },
           };
         },
