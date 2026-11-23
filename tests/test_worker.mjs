@@ -1056,3 +1056,137 @@ test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegr
     globalThis.fetch = previousFetch;
   }
 });
+
+test("expired webhook update leases fence stale workers before Telegram delivery", async () => {
+  let row = null;
+  let leaseExpired = false;
+  let transitionCalls = 0;
+  let signalFirstTransition;
+  let releaseFirstTransition;
+  const firstTransitionStarted = new Promise((resolve) => {
+    signalFirstTransition = resolve;
+  });
+  const firstTransitionGate = new Promise((resolve) => {
+    releaseFirstTransition = resolve;
+  });
+
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (row === null) {
+                  row = {
+                    updateId: values[0],
+                    state: "processing",
+                    leaseHash: values[2],
+                    attempts: 1,
+                  };
+                  return { update_id: values[0] };
+                }
+                if (leaseExpired && row.state === "processing") {
+                  row.leaseHash = values[2];
+                  row.attempts += 1;
+                  leaseExpired = false;
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) {
+                return row ? { state: row.state } : null;
+              }
+              if (sql.includes("SELECT attempts FROM telegram_processed_updates")) {
+                return row && values[0] === row.updateId && values[1] === row.leaseHash
+                  ? { attempts: row.attempts }
+                  : null;
+              }
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("SET state='sending'") && sql.includes("telegram_processed_updates")) {
+                transitionCalls += 1;
+                if (transitionCalls === 1) {
+                  signalFirstTransition();
+                  await firstTransitionGate;
+                }
+                const ownsLease = row
+                  && values[0] === row.updateId
+                  && values[1] === row.leaseHash
+                  && row.state === "processing";
+                if (!ownsLease) return { success: true, meta: { changes: 0 } };
+                row.state = "sending";
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("SET state='done'") && sql.includes("telegram_processed_updates")) {
+                const ownsLease = row
+                  && values[0] === row.updateId
+                  && values[1] === row.leaseHash
+                  && ["processing", "sending"].includes(row.state);
+                if (!ownsLease) return { success: true, meta: { changes: 0 } };
+                row.state = "done";
+                row.leaseHash = null;
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("INSERT INTO telegram_delivery_attempts")) {
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("SET outcome=")) {
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 0 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const previousFetch = globalThis.fetch;
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 501 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const request = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654325,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    const staleRequest = worker.fetch(request(), env);
+    await firstTransitionStarted;
+    leaseExpired = true;
+
+    // A second delivery reclaims the expired lease while the first worker is paused.
+    const currentResponse = await worker.fetch(request(), env);
+    assert.equal(currentResponse.status, 200);
+    assert.deepEqual(await currentResponse.json(), { ok: true });
+    assert.equal(row.state, "done");
+
+    releaseFirstTransition();
+    const staleResponse = await staleRequest;
+    assert.equal(staleResponse.status, 503);
+    assert.deepEqual(await staleResponse.json(), { error: "update_lease_lost" });
+    assert.equal(sendAttempts, 1, "only the current lease owner may send a Telegram reply");
+  } finally {
+    releaseFirstTransition();
+    globalThis.fetch = previousFetch;
+  }
+});
