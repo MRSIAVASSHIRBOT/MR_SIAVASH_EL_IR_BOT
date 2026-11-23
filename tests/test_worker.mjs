@@ -505,6 +505,8 @@ test("/taskresult rejects invalid UUIDs without enqueueing a job", async () => {
 
 test("Telegram delivery classification quarantines ambiguous API outcomes", () => {
   assert.equal(classifyTelegramDeliveryResponse(true, { ok: true, result: { message_id: 1 } }), "delivered");
+  assert.equal(classifyTelegramDeliveryResponse(true, { ok: true }), "ambiguous");
+  assert.equal(classifyTelegramDeliveryResponse(true, { ok: true, result: null }), "delivered");
   assert.equal(classifyTelegramDeliveryResponse(false, { ok: false, error_code: 400 }), "rejected");
   assert.equal(classifyTelegramDeliveryResponse(false, null), "ambiguous");
   assert.equal(classifyTelegramDeliveryResponse(true, null), "ambiguous");
@@ -650,6 +652,75 @@ test("ambiguous direct webhook replies are quarantined and duplicate updates are
   }
 });
 
+
+test("malformed Telegram success payload is quarantined instead of marked delivered", async () => {
+  let state = null;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (state === null) {
+                  state = "processing";
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) return { state };
+              return null;
+            },
+            run: async () => {
+              if (state === "processing" && sql.includes("SET state='sending'")) state = "sending";
+              if (state === "sending" && sql.includes("SET state='delivery_unknown'")) state = "delivery_unknown";
+              if (sql.includes("SET state='done'")) state = "done";
+              if (sql.includes("SET outcome=")) return { success: true };
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    return new Response(JSON.stringify({ ok: true, result: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const request = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654324,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    const first = await worker.fetch(request(), env);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { ok: true, delivery_unknown: true });
+    assert.equal(state, "delivery_unknown");
+    const duplicate = await worker.fetch(request(), env);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), { ok: true, delivery_unknown: true });
+    assert.equal(sendAttempts, 1, "an unconfirmed Telegram result must never be replayed");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
 test("successful Telegram send followed by D1 finalization failure is never replayed", async () => {
   let state = null;
   let leaseExpired = false;

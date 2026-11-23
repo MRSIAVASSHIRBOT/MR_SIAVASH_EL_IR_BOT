@@ -181,7 +181,14 @@ async function finishDeliveryAttempt(env, attemptId, outcome, error = null) {
 
 export function classifyTelegramDeliveryResponse(responseOk, data) {
   if (data && data.ok === false) return "rejected";
-  if (!responseOk || !data || data.ok !== true) return "ambiguous";
+  if (
+    !responseOk
+    || !data
+    || data.ok !== true
+    || !Object.prototype.hasOwnProperty.call(data, "result")
+  ) {
+    return "ambiguous";
+  }
   return "delivered";
 }
 
@@ -227,6 +234,15 @@ async function sendMessage(env, chatId, text, delivery = null) {
       text: String(text).slice(0, 4000),
       disable_web_page_preview: true,
     });
+    if (
+      !result
+      || typeof result !== "object"
+      || Array.isArray(result)
+      || !Number.isSafeInteger(result.message_id)
+      || result.message_id <= 0
+    ) {
+      throw new TelegramDeliveryError("ambiguous", { errorKind: "malformed_response" });
+    }
     await finishDeliveryAttempt(env, attemptId, "delivered");
     return result;
   } catch (error) {
