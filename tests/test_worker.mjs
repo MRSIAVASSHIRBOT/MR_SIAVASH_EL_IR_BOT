@@ -1062,6 +1062,142 @@ test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegr
   }
 });
 
+test("stale webhook lease cannot release a reclaimed update back to retry", async () => {
+  let row = null;
+  let leaseExpired = false;
+  let queueInsertFails = true;
+  let queueInsertCount = 0;
+  let attemptsReadStarted;
+  let releaseAttemptsRead;
+  const firstAttemptsRead = new Promise((resolve) => {
+    attemptsReadStarted = resolve;
+  });
+  const attemptsReadGate = new Promise((resolve) => {
+    releaseAttemptsRead = resolve;
+  });
+  let firstAttemptsReadBlocked = false;
+
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (row === null) {
+                  row = {
+                    updateId: values[0],
+                    state: "processing",
+                    leaseHash: values[2],
+                    attempts: 1,
+                  };
+                  return { update_id: values[0] };
+                }
+                if (leaseExpired && row.state === "processing") {
+                  row.leaseHash = values[2];
+                  row.attempts += 1;
+                  leaseExpired = false;
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) {
+                return row ? { state: row.state } : null;
+              }
+              if (sql.includes("SELECT attempts FROM telegram_processed_updates")) {
+                if (!firstAttemptsReadBlocked) {
+                  firstAttemptsReadBlocked = true;
+                  attemptsReadStarted();
+                  await attemptsReadGate;
+                }
+                return row
+                  && values[0] === row.updateId
+                  && values[1] === row.leaseHash
+                  ? { attempts: row.attempts }
+                  : null;
+              }
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("INSERT OR IGNORE INTO telegram_jobs")) {
+                if (queueInsertFails) {
+                  queueInsertFails = false;
+                  throw new Error("simulated temporary queue write failure");
+                }
+                queueInsertCount += 1;
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("SET state='done'") && sql.includes("telegram_processed_updates")) {
+                const ownsLease = row
+                  && values[0] === row.updateId
+                  && values[1] === row.leaseHash
+                  && ["processing", "sending"].includes(row.state);
+                if (!ownsLease) return { success: true, meta: { changes: 0 } };
+                row.state = "done";
+                row.leaseHash = null;
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("SET state='retry'") && sql.includes("telegram_processed_updates")) {
+                const ownsLease = row
+                  && values[1] === row.updateId
+                  && values[2] === row.leaseHash
+                  && row.state === "processing";
+                if (!ownsLease) return { success: true, meta: { changes: 0 } };
+                row.state = "retry";
+                row.leaseHash = null;
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 0 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const updateRequest = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 7654326,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/task analysis.summarize | Check stale lease release fencing",
+      },
+    }),
+  });
+
+  try {
+    const env = { ...bridgeEnv, DB: db };
+    // The first queue write fails, so its worker enters the retry/release path.
+    const staleRequest = worker.fetch(updateRequest(), env);
+    await firstAttemptsRead;
+    leaseExpired = true;
+
+    // A second delivery reclaims the expired update and completes with a new token.
+    const currentResponse = await worker.fetch(updateRequest(), env);
+    assert.equal(currentResponse.status, 200);
+    assert.deepEqual(await currentResponse.json(), { ok: true });
+    assert.equal(queueInsertCount, 1);
+    assert.equal(row.state, "done");
+
+    // The stale worker resumes with the old token. Its release UPDATE must be a no-op.
+    releaseAttemptsRead();
+    const staleResponse = await staleRequest;
+    assert.equal(staleResponse.status, 503);
+    assert.deepEqual(await staleResponse.json(), { error: "temporary_failure" });
+    assert.equal(row.state, "done");
+    assert.equal(row.leaseHash, null);
+    assert.equal(row.attempts, 2);
+  } finally {
+    releaseAttemptsRead();
+  }
+});
+
 test("expired webhook update leases fence stale workers before Telegram delivery", async () => {
   let row = null;
   let leaseExpired = false;
