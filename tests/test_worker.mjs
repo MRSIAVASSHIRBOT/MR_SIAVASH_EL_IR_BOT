@@ -10,6 +10,7 @@ import worker, {
 const bridgeEnv = {
   TELEGRAM_BOT_TOKEN: "test-token",
   TELEGRAM_WEBHOOK_SECRET: "expected-secret-value-with-at-least-32-chars",
+  TELEGRAM_WEBHOOK_URL: "https://edge.example.test/telegram/webhook",
   QUEUE_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   BRIDGE_SHARED_SECRET: "this-is-a-test-bridge-secret-with-more-than-32-chars",
   ALLOWED_TELEGRAM_USER_ID: "123456789",
@@ -38,6 +39,7 @@ function telegramOnlyEnv() {
   return {
     TELEGRAM_BOT_TOKEN: "test-token",
     TELEGRAM_WEBHOOK_SECRET: bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    TELEGRAM_WEBHOOK_URL: bridgeEnv.TELEGRAM_WEBHOOK_URL,
     ALLOWED_TELEGRAM_USER_ID: "123456789",
     DB: updateOnlyDb(),
   };
@@ -103,7 +105,7 @@ test("cloud webhook registration is owner-secret protected and pins the approved
     calls.push({ url, payload: JSON.parse(options.body) });
     const result = url.endsWith("/setWebhook")
       ? true
-      : { url: "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/telegram/webhook", pending_update_count: 0 };
+      : { url: bridgeEnv.TELEGRAM_WEBHOOK_URL, pending_update_count: 0 };
     return new Response(JSON.stringify({ ok: true, result }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -121,7 +123,7 @@ test("cloud webhook registration is owner-secret protected and pins the approved
     assert.deepEqual(await response.json(), {
       ok: true,
       webhook_registered: true,
-      webhook_url: "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/telegram/webhook",
+      webhook_url: bridgeEnv.TELEGRAM_WEBHOOK_URL,
       pending_update_count: 0,
     });
     assert.equal(calls.length, 2);
