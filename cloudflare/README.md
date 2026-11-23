@@ -1,177 +1,162 @@
-# Cloudflare Worker + Local Bridge
+# Cloudflare Telegram Edge
 
-## Architecture
+این راهنما مربوط به Worker همین مخزن است. برای آزمایش از Worker و D1 جداگانهٔ توسعه استفاده کن؛ هیچ‌یک از نمونه‌های این سند مجوز تغییر منابع تولید نیست.
+
+## معماری و قرارداد اتصال
 
 ```text
-Telegram
-   │ HTTPS webhook
-   ▼
-Cloudflare Worker ── encrypted command jobs ──► D1
-   ▲                                         │
-   │ signed completion / reply               │ outbound polling
-   │                                         ▼
-Telegram ◄── sendMessage                 Local Bridge
-                                               │ loopback only
-                                               ▼
-                                      MR_SIAVASH_HUB_AI
-                                      http://127.0.0.1:8000
+Telegram webhook
+      │ HTTPS + secret token
+      ▼
+Cloudflare Worker ── encrypted jobs / state ──► D1
+      ▲                                        │
+      │ signed HMAC pull / complete            │
+      └──────────── EL_AI Bridge Consumer ◄────┘
+                         │
+                         │ scoped Telegram integration API
+                         ▼
+                    MR_SIAVASH_HUB_AI
 ```
 
-The Worker is the always-on Telegram edge and can run the bot's cloud-native commands without the user's computer. It does **not** connect to the Hub, store Hub access tokens, or expose the local Hub. The Local Bridge is an optional integration: when enabled, it initiates outbound HTTPS requests to the Worker, then calls only the Hub's dedicated Telegram integration endpoints over loopback. Missing Bridge configuration does not prevent the Telegram edge from becoming ready or serving cloud-native commands.
+- Worker تنها ورودی عمومی Telegram است؛ توکن Bot API و Webhook secret فقط در Cloudflare Secrets می‌مانند.
+- Worker پیام‌های مجاز را با AES-256-GCM رمز می‌کند و در D1 صف می‌کند. متن پیام در log نوشته نمی‌شود.
+- مصرف‌کنندهٔ توصیه‌شده در `MR_SIAVASH_EL_AI` با `TELEGRAM_TRANSPORT=cloudflare_bridge` کار می‌کند. این مصرف‌کننده درخواست‌های خروجی HMAC-signed به `/bridge/pull` و `/bridge/complete` می‌فرستد؛ هیچ listener عمومی روی EL_AI یا Hub ایجاد نمی‌شود.
+- EL_AI فقط فرمان‌هایی را می‌پذیرد که در `BRIDGE_OWNER_COMMANDS` allowlist شده‌اند و مالک Telegram را دوباره بررسی می‌کند. درخواست‌های Hub از مسیر APIهای اختصاصی `/integrations/telegram` و scope/policy خود Hub عبور می‌کنند.
+- `/pair CODE` از کانال رمز‌شدهٔ Bridge عبور می‌کند؛ access/refresh tokenهای Hub در EL_AI از طریق OS Keyring نگهداری می‌شوند. Secret مشترک Bridge باید در secret store دو محیط تنظیم شود.
+- `bridge.py` در این مخزن مسیر سازگاری قدیمی Local Bridge است؛ برای اتصال جدید EL_AI، مصرف‌کنندهٔ موجود در مخزن `MR_SIAVASH_EL_AI` را انتخاب کن.
 
-Bridge requests use HMAC-SHA256 signatures bound to timestamp, nonce, HTTP method, path, and body digest. D1 stores nonce hashes to reject replay. Pairing commands are encrypted with AES-256-GCM before being stored in D1. Hub access and refresh credentials are stored by the local Bridge in the operating-system credential store through Python Keyring; there is no plaintext-file fallback.
+## قرارداد پیام و Job
 
-## Cloudflare resources
+Payloadهای پشتیبانی‌شدهٔ ورودی Worker:
 
-- Worker: `mr-siavash-el-ir-bot`
-- D1: `mr-siavash-el-ir-bot-state`
-- D1 binding: `DB`
-- Daily cleanup Cron: `17 3 * * *` UTC
+| فرمان | Payload صف |
+|---|---|
+| `/pair CODE` | `{ command: "pair", pairing_code }` |
+| `/hub` یا `/status` | `{ command: "status" }` |
+| `/tasks` | `{ command: "tasks" }` |
+| سایر فرمان‌های allowlistشدهٔ EL_AI | `{ command: "dispatch", text }` |
 
-Apply `schema.sql` to the D1 database. It is safe to reapply because the statements use `IF NOT EXISTS`.
+`dispatch.text` همان فرمان اصلی Telegram است؛ Worker علاوه بر allowlist، ورودی `/task` و UUID در `/taskresult` را اعتبارسنجی می‌کند. مصرف‌کنندهٔ EL_AI نیز payload را با schema دقیق، شناسهٔ مالک و allowlist خودش بررسی می‌کند.
 
-## Worker variables and secrets
+قرارداد خروجی صف: `POST /bridge/pull` با پاسخ `{ job: null }` یا `{ job: { job_id, update_id, chat_id, telegram_user_id, payload, attempts, lease_token } }`. تکمیل با `POST /bridge/complete` و `{ job_id, lease_token, reply }` انجام می‌شود. `job_id` یک UUID و `lease_token` یک توکن تصادفی ۳۲‌بایتی hex است؛ D1 فقط hash توکن lease را نگه می‌دارد. درخواست‌ها شامل timestamp، nonce یک‌بارمصرف، HTTP method، path و hash بدنه در HMAC-SHA256 هستند.
 
-Non-secret Worker variables:
-- `ALLOWED_TELEGRAM_USER_ID`: owner's numeric Telegram ID.
-- `HUB_CLIENT_ID`: stable UUID for this Telegram client; defaults to `3a1c9d72-6f84-4b35-9e21-7d0c8a6f4b52`.
+Hub خودش مرجع نهایی مجوز است: `tasks:read`، `tasks:result` و `tasks:create` باید صریحاً در pairing grant شوند. ثبت Task با کلید idempotency پایدار انجام می‌شود؛ Hub درخواست تکراری را deduplicate می‌کند و سیاست ریسک/approval را دور نمی‌زند.
 
-Worker secrets (never commit or paste into chat):
-- `TELEGRAM_BOT_TOKEN`: required for the cloud bot.
-- `TELEGRAM_WEBHOOK_SECRET`: required for Telegram webhook authentication.
-- `QUEUE_ENCRYPTION_KEY`: optional HUB-Bridge integration; base64url-encoded 32 cryptographically random bytes, without padding. <configured in Cloudflare>
-- `BRIDGE_SHARED_SECRET`: optional HUB-Bridge integration; at least 32 random characters, shared only between Worker and the local Bridge.
+## Delivery State Machine
 
-Only the Telegram token, webhook secret, owner ID, and D1 binding are required for the always-on cloud bot. The queue key and Bridge shared secret are required only for the optional local-HUB command queue.
+```text
+pending ──claim──► leased ──begin send──► sending ──confirmed──► done
+   ▲                  │                       │
+   │                  └──lease expired───────┘ (before send only)
+   │                                          │
+   └── explicit Telegram rejection / 429 ────┘
 
-Generate values locally with Python:
+processing / retry ──safe retry──► processing
+        │
+        ├── TTL elapsed ──► expired
+        ├── retry budget exhausted ──► failed
+        └── send started + unknown outcome ──► delivery_unknown
+```
+
+- `MAX_DELIVERY_ATTEMPTS` برابر ۸ است؛ Jobها و Updateها پس از ۷ روز منقضی می‌شوند و تأخیر Retry نمایی و محدود است.
+- Telegram `429` با `parameters.retry_after` زمان‌بندی می‌شود؛ پاسخ ردّ صریح و retryable تنها در محدودهٔ retry budget دوباره صف می‌شود.
+- Timeout، خطای شبکه، پاسخ ناقص/نامعتبر، یا failure هنگام finalize کردن D1 پس از send، «نامشخص» است. چنین کاری به `delivery_unknown` می‌رود و خودکار replay نمی‌شود.
+- `delivery_unknown` باید دستی و با بررسی گفت‌وگوی Telegram و پیام مقصد تعیین تکلیف شود. Retry کور ممکن است پیام تکراری بسازد؛ این وضعیت در cleanup حذف نمی‌شود.
+- هر تلاش در `telegram_delivery_attempts` با channel، outcome، HTTP status، Telegram error code، `retry_after` و زمان‌ها ثبت می‌شود.
+
+## D1 Schema و Migration
+
+### دیتابیس تازه
+
+برای دیتابیس خالی، `cloudflare/schema.sql` آخرین schema را می‌سازد. آن را روی دیتابیس موجود به‌عنوان migration اجرا نکن.
+
+### دیتابیس موجود از schema قدیمی مخزن
+
+قبل از هر تغییر remote، از D1 export/backup بگیر و محتوای backup را بررسی کن. Migrationها باید دقیقاً به‌ترتیب اجرا شوند:
+
+1. `cloudflare/migrations/0002_delivery_unknown.sql` وضعیت `delivery_unknown` را اضافه می‌کند.
+2. `cloudflare/migrations/0003_delivery_retry_policy.sql` stateهای `failed` و `expired`، شمارندهٔ attempts، TTL، `available_at`، `last_error` و جدول attempt audit را اضافه می‌کند.
+
+Migration شمارهٔ ۰۰۰۳ رکوردهای قبلی، ciphertextها و stateهای قرنطینه را حفظ می‌کند. بعد از اجرای هر migration، تعداد رکوردها و stateها را بررسی کن. تا زمانی که داده‌های `delivery_unknown` تعیین تکلیف نشده‌اند، constraint قدیمی را برنگردان.
+
+نمونهٔ اجرای local روی دیتابیس توسعه:
 
 ```powershell
-py -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('='))"
-py -c "import secrets; print(secrets.token_urlsafe(48))"
+Copy-Item cloudflare/wrangler.dev.jsonc.example cloudflare/wrangler.dev.jsonc
+# ابتدا در فایل محلی، شناسهٔ D1 توسعه و URL توسعه را تنظیم کن.
+npx wrangler d1 execute mr-siavash-el-ir-bot-dev-state --local --file cloudflare/schema.sql --config cloudflare/wrangler.dev.jsonc
 ```
 
-The first command generates the queue encryption key; the second generates a bridge shared secret. Enter them directly into the Cloudflare Worker secret store. Do not put them in Git, Telegram, or this conversation.
+برای دیتابیس موجود، اجرای remote فقط پس از backup تأییدشده، بررسی environment/Database ID و هماهنگی deployment مجاز است. در این کار هیچ Migration روی D1 زنده اجرا نشده است.
 
-## Bootstrap the Telegram owner ID
+## Environment و Secrets
 
-The Worker intentionally requires the owner ID before accepting webhook updates. If you do not know the numeric ID yet, obtain it before registering the webhook:
+### Variables غیرمحرمانهٔ Worker
 
-1. Put the bot token in the ignored local .env file and leave ALLOWED_USER_IDS empty.
-2. Run python bot.py and send /id in a private chat with the bot.
-3. Stop the local polling process with Ctrl+C.
-4. Set the returned number as ALLOWED_TELEGRAM_USER_ID in the Worker configuration and as TELEGRAM_OWNER_ID in the local Bridge .env file.
+- `ALLOWED_TELEGRAM_USER_ID`: شناسهٔ عددی مالک؛ فقط پیام خصوصی همین مالک پردازش می‌شود.
+- `TELEGRAM_WEBHOOK_URL`: URL عمومی HTTPS همین Worker با مسیر دقیق `/telegram/webhook`؛ URL نباید username، password، query یا fragment داشته باشد.
+- `HUB_CLIENT_ID`: UUID پایدار client، در صورت نیاز.
 
-This is a one-time bootstrap step. Do not run bot.py while the webhook is active; it intentionally refuses to switch update modes or delete an existing webhook.
+### Cloudflare Secrets
 
-## Optional Local Bridge configuration
+- `TELEGRAM_BOT_TOKEN`: اجباری برای تماس با Telegram Bot API.
+- `TELEGRAM_WEBHOOK_SECRET`: اجباری برای اعتبارسنجی هدر Telegram.
+- `QUEUE_ENCRYPTION_KEY`: دقیقاً ۳۲ بایت تصادفی، با Base64URL بدون padding؛ لازم برای صف Bridge.
+- `BRIDGE_SHARED_SECRET`: حداقل ۳۲ کاراکتر تصادفی؛ باید با `TELEGRAM_BRIDGE_SHARED_SECRET` در EL_AI یکسان باشد.
+- `WEBHOOK_SETUP_SECRET`: اختیاری و موقت، فقط برای endpoint ثبت webhook؛ پس از ثبت موفق حذف شود.
 
-1. Start MR_SIAVASH_HUB_AI locally. Keep its API bound to `127.0.0.1:8000`.
-2. In this repository, create the local environment file:
+هیچ Secret را در Git، `.env.example`، فایل Wrangler نمونه، Issue، log یا پیام Telegram قرار نده. نمونهٔ توسعه عمداً placeholder دارد و از منابع تولید جدا است.
 
-```powershell
-Copy-Item .env.example .env
-```
+### متغیرهای EL_AI
 
-3. Set `TELEGRAM_OWNER_ID`, `BRIDGE_BASE_URL`, `HUB_API_BASE_URL`, and `HUB_CLIENT_ID` in `.env`. Keep `HUB_API_BASE_URL=http://127.0.0.1:8000`.
-4. Install dependencies and securely store the shared secret in the OS credential store:
-
-```powershell
-python -m pip install -r requirements.txt
-python bridge.py --init-secret
-```
-
-Paste the same `BRIDGE_SHARED_SECRET` configured in Cloudflare into the hidden prompt. Python Keyring must select a working OS credential-store backend. If no trusted backend is available, the Bridge fails closed; it does not write credentials to a plaintext file.
-5. Start the Bridge:
-
-```powershell
-python bridge.py
-```
-
-The Bridge makes outbound HTTPS requests only. It does not open a listening port, create a tunnel, or bind the Hub to a public interface.
-
-## Pairing and permissions
-
-1. Send `/pairinfo` to the bot in a private Telegram chat to obtain the exact Telegram numeric ID and client UUID.
-2. In the authenticated local Hub owner UI, create a pairing challenge for those exact values and label `MR_SIAVASH_EL_IR_BOT`.
-3. Keep the initial scope to `status:read`. Do not grant task, memory, or write scopes unless a separate review explicitly requires them.
-4. Send the one-time code to the bot using `/pair CODE`. The Bridge exchanges it with the local Hub and stores the resulting credentials in OS Keyring.
-5. Use `/status`. `/tasks` remains unavailable unless the owner explicitly grants `tasks:read`.
-
-Hub access tokens expire after 15 minutes; refresh credentials expire after 30 days. The Bridge refreshes access credentials and preserves the refresh credential in the OS credential store. The Hub remains authoritative for scopes and revocation.
-
-## Telegram commands
-
-- `/start`, `/help`, `/id`, `/pairinfo`: handled at the Worker edge and work without a running local Bridge.
-- `/taskresult UUID`: encrypted/queued for the optional Local Bridge; requires the explicit `tasks:result` scope and returns only the result of a task owned by the paired client.
-- `/pair CODE`, `/status`, `/tasks`, `/task TYPE | DESCRIPTION`: encrypted/queued for the optional local Bridge. If Bridge configuration is absent, the bot responds that HUB integration is not configured instead of failing the webhook.
-- `/task` requires the explicitly granted `tasks:create` scope. The Hub classifies task risk server-side; low-risk types may be queued, while unknown/high-risk types remain `waiting_approval`. The bot cannot approve or bypass that state. Each Telegram update receives a stable idempotency key to prevent duplicate task creation on retries.
-- `/tasks` returns full task IDs so the owner can request a specific terminal result with `/taskresult`; the Hub enforces task ownership and terminal-state checks.
-- No arbitrary shell execution, tool invocation, direct agent execution, approval decisions, or content publishing is exposed. Task submission is restricted to the Hub's policy-evaluated endpoint and explicit `tasks:create` scope.
-
-## Webhook registration
-
-After Worker secrets and owner ID are configured, set these values in the ignored local `.env`:
+برای مصرف‌کنندهٔ `MR_SIAVASH_EL_AI`، موارد زیر را مطابق `src/el_ai/config.py` تنظیم کن:
 
 ```dotenv
-TELEGRAM_WEBHOOK_URL=https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/telegram/webhook
-TELEGRAM_WEBHOOK_SECRET=the_same_secret_configured_in_cloudflare
+TELEGRAM_TRANSPORT=cloudflare_bridge
+TELEGRAM_BRIDGE_URL=https://YOUR_DEV_WORKER_HOST
+TELEGRAM_BRIDGE_SHARED_SECRET=<same-secret-as-BRIDGE_SHARED_SECRET>
+TELEGRAM_OWNER_IDS=<numeric-owner-id>
+HUB_INTEGRATION_ENABLED=true
+HUB_API_BASE_URL=http://127.0.0.1:8000
 ```
 
-Run:
+URL عمومی Bridge باید HTTPS باشد. Hub محلی باید روی loopback بماند؛ Hub راه‌دور فقط با HTTPS و opt-in صریح `HUB_ALLOW_REMOTE=true` قابل استفاده است. برای اجرای `cloudflare_bridge`، EL_AI به `TELEGRAM_OWNER_IDS` و `HUB_INTEGRATION_ENABLED=true` نیاز دارد. توکن Telegram در EL_AI لازم نیست؛ Worker آن را نگه می‌دارد.
 
-```powershell
-python scripts/register_webhook.py
-```
+## Worker Configuration و Deployment
 
-The helper checks the existing webhook and refuses to replace a different one unless `CONFIRM_REPLACE_WEBHOOK=true` is explicitly set for that registration run.
+`cloudflare/wrangler.dev.jsonc.example` الگوی توسعه است: نام Worker و D1 مستقل، Workers Observability فعال و Cron روزانه. شناسهٔ all-zero در نمونه placeholder است و باید قبل از اجرا با شناسهٔ دیتابیس توسعه جایگزین شود. فایل محلی `wrangler.dev.jsonc` و `.dev.vars` در Git نادیده گرفته می‌شوند.
 
-## Preferred one-time cloud registration (no local bot token)
+برای ساخت محیط dev:
 
-The bot token does not need to be copied into the local `.env` file. Store it once as a Cloudflare Worker secret, together with `TELEGRAM_WEBHOOK_SECRET`. Set `ALLOWED_TELEGRAM_USER_ID` as a Worker variable. For the one-time registration operation, also create a temporary `WEBHOOK_SETUP_SECRET` Worker secret (at least 32 random characters).
+1. یک D1 مستقل برای dev بساز و فقط شناسهٔ همان D1 را در فایل محلی Wrangler وارد کن.
+2. مقدار `TELEGRAM_WEBHOOK_URL` را بعد از مشخص شدن hostname توسعه، روی مسیر `/telegram/webhook` قرار بده.
+3. Secretها را با `wrangler secret put` در محیط dev ثبت کن؛ هیچ Secret را به `vars` منتقل نکن.
+4. ابتدا schema را روی D1 محلی اعمال کن، سپس `npm run test:worker` را اجرا کن.
+5. Worker را فقط با config توسعه اجرا/منتشر کن و webhook را فقط برای bot آزمایشی ثبت کن.
 
-Generate the temporary setup secret locally:
+Cloudflare resources، Worker name یا D1 ID تولید را از این فایل نمونه کپی نکن. Deployment واقعی به backup، migration تأییدشده، secrets و acceptance test مستقل نیاز دارد.
 
-```powershell
-py -c "import secrets; print(secrets.token_urlsafe(48))"
-```
+## Health، Monitoring و Logging
 
-After adding it as `WEBHOOK_SETUP_SECRET` in Cloudflare, run this PowerShell command. It prompts for the setup secret without echoing it and does not ask for the bot token:
+- `GET /health` liveness است و عمداً هیچ جزئیات پیکربندی یا Secret برنمی‌گرداند.
+- `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و اجرای موفق `SELECT 1` در D1 را بررسی می‌کند. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
+- Worker structured log eventهایی مانند `telegram_update_failed` و `bridge_request_failed` را می‌نویسد؛ متن پیام، pairing code، token و payload در log قرار نمی‌گیرد.
+- D1 جدول `telegram_delivery_attempts` مرجع audit ارسال است. state فعلی صف از `telegram_processed_updates` و `telegram_jobs` قابل مشاهده است.
+- Wrangler sample، Workers Observability را برای logs/traces فعال می‌کند. در داشبورد Cloudflare نرخ 4xx/5xx، CPU، invocation، D1 errors و Cron failures را پایش کن.
+- EL_AI Bridge Consumer نیز metrics تجمیعی process-local برای poll، completion، handler/transport failure و shutdown را log می‌کند؛ شناسهٔ مالک و محتوای Job را وارد metrics نمی‌کند.
+- `GET /health` یا `/ready` به‌تنهایی وجود webhook فعال، Hub pairing، مجوزهای task، OS Keyring یا round-trip واقعی را اثبات نمی‌کند.
 
-```powershell
-$secure = Read-Host "Temporary webhook setup secret" -AsSecureString
-$setupSecret = [System.Net.NetworkCredential]::new("", $secure).Password
-try {
-  Invoke-RestMethod -Method Post -Uri "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/admin/register-webhook" -Headers @{ Authorization = "Bearer $setupSecret" }
-} finally {
-  $setupSecret = $null
-  $secure.Dispose()
-}
-```
+## Worker Lifecycle و Recovery
 
-The Worker registers only its own pinned HTTPS webhook URL, keeps pending Telegram updates, and verifies the result with `getWebhookInfo`. The endpoint cannot set an arbitrary URL or call arbitrary Telegram methods. After a successful response, remove `WEBHOOK_SETUP_SECRET` from Worker secrets; it is no longer needed. Keep `TELEGRAM_WEBHOOK_SECRET` in Cloudflare because Telegram must send it with every webhook update.
+مصرف‌کنندهٔ EL_AI در shutdown سیگنال توقف می‌گیرد، pull/handler در حال اجرا را cancel می‌کند و Job را ack نمی‌کند تا lease آن منقضی و دوباره قابل claim شود. خطای transport با backoff محدود مدیریت می‌شود. Cron Worker هم lease منقضی‌شدهٔ `sending` را به `delivery_unknown` می‌برد، Jobهای TTL-expired را `expired` و exhausted را `failed` می‌کند و داده‌های terminal قدیمی را پس از ۳۰ روز پاک می‌کند؛ `delivery_unknown` هرگز با cleanup عادی حذف نمی‌شود.
 
-## Operational behavior and verification
+## Acceptance checklist
 
-- If the local machine or Hub is offline, queued Hub commands wait in D1 until the Bridge reconnects.
-- Telegram's webhook edge can remain available independently of the local Hub.
-- The Worker authenticates the Telegram webhook secret and restricts processing to the configured owner in private chats.
-- Bridge HMAC authentication uses short timestamp windows and one-time nonces.
-- D1 stores encrypted command payloads, hashed nonces, and hashed lease tokens.
-- Telegram reply delivery is not exactly-once. For queued Bridge jobs, a confirmed Telegram API rejection returns the job to `pending` for retry; a transport error, timeout, malformed response, or expired `sending` lease moves it to `delivery_unknown` and is never automatically replayed.
-- Direct webhook replies use the same protection in `telegram_processed_updates`: the Worker records `sending` before calling Telegram, then quarantines ambiguous outcomes and expired sends as `delivery_unknown`. Duplicate webhook updates already in that state are acknowledged without sending another reply.
-- `delivery_unknown` means Telegram may or may not have accepted the reply. Inspect the Telegram conversation before any manual retry; retrying can create a duplicate. Do not clear this state automatically.
-- Existing D1 databases must apply `cloudflare/migrations/0002_delivery_unknown.sql` before deploying the Worker version that writes the new state. Take a D1 backup first and inspect the migration result. Updating `schema.sql` alone does not migrate an existing database.
-- The migration preserves existing rows and indexes. For rollback, roll back the Worker code but keep the expanded D1 state constraint; do not rebuild the old constraint while any `delivery_unknown` rows exist. Resolve/quarantine those rows explicitly before any schema rollback.
-- A deployed Worker is not the same as a configured bot. Verify webhook registration, local Keyring availability, owner pairing, and a real private-chat round trip before calling the service live.
+- Migrationها روی D1 جداگانهٔ توسعه و با آزمون حفظ داده تأیید شوند.
+- `npm run test:worker`، تست‌های Python EL_AI و Hub و ممیزی امنیتی CI سبز باشند.
+- Webhook آزمایشی با `/start`، `/pairinfo` و `/pair` بررسی شود.
+- EL_AI با pairing واقعی و فقط scopeهای لازم، `/hub`، `/tasks` و یک Task کم‌ریسک را end-to-end پردازش کند.
+- یک مسیر Telegram 429 و یک نتیجهٔ مبهم در محیط تست بررسی شود؛ مسیر مبهم نباید replay خودکار کند.
+- تنها پس از ثبت شواهد بالا، plan مستقل برای backup/migration/deployment تولید تهیه شود.
 
-## Health and readiness probes
-
-- `GET /health` is a liveness probe only. It confirms that the currently deployed Worker can answer requests; it does not prove that Telegram or the Bridge is configured.
-- `GET /ready` reports readiness of the Telegram cloud edge. It requires the Telegram bot token, webhook secret, owner ID, and D1 binding; it does not require the optional Bridge secrets.
-- `POST /admin/register-webhook` is a one-time setup endpoint protected by the temporary `WEBHOOK_SETUP_SECRET`. It registers only the pinned Worker URL and verifies the result. Remove the temporary secret after successful registration.
-- Readiness does not verify Telegram webhook registration, the optional local Bridge process, OS Keyring availability, Hub pairing, or a complete Telegram-to-Hub round trip. Those remain separate acceptance checks.
-
-## Current provisioning status
-
-The Worker subdomain, D1 database, binding, schema, observability, and cleanup Cron are provisioned. The cloud-first Worker source is deployed. `QUEUE_ENCRYPTION_KEY` is configured in Cloudflare. `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, the owner ID, and webhook registration remain required for live Telegram operation. `BRIDGE_SHARED_SECRET` is optional and is needed only if local-HUB integration is enabled. No live Telegram webhook or end-to-end round trip is claimed.
+در این شاخه تست‌های CI و شبیه‌سازی E2E انجام می‌شوند؛ ارسال واقعی Telegram، اتصال live به Hub، تغییر D1 تولید و deployment در این تغییرات اجرا نشده‌اند.
