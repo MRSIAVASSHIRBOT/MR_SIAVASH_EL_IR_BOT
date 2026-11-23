@@ -661,7 +661,7 @@ test("successful Telegram send followed by D1 finalization failure is never repl
               if (state === "sending" && leaseExpired && sql.includes("SET state='delivery_unknown'") && sql.includes("WHERE state='sending'")) state = "delivery_unknown";
               if (sql.includes("SET state='sending'")) state = "sending";
               if (sql.includes("processed_at=unixepoch()")) throw new Error("simulated D1 finalization failure");
-              if (sql.includes("SET state='retry'") && sql.includes("state='processing'")) state = "retry";
+              if (state === "processing" && sql.includes("SET state='retry'") && sql.includes("state='processing'")) state = "retry";
               return { success: true };
             },
           };
@@ -737,7 +737,7 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
             },
             run: async () => {
               if (sql.includes("SET state='sending'")) state = "sending";
-              if (sql.includes("SET state='retry'") && sql.includes("WHERE state='sending'")) state = "retry";
+              if (state === "sending" && sql.includes("SET state='retry'") && sql.includes("AND state='sending'")) state = "retry";
               if (sql.includes("SET state='done'")) state = "done";
               return { success: true };
             },
