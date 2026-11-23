@@ -806,3 +806,181 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     globalThis.fetch = previousFetch;
   }
 });
+test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegram completion is idempotent", async () => {
+  let updateState = null;
+  let queuedJob = null;
+  let queuedJobState = null;
+  let queuedJobAttempts = 0;
+  let leaseHash = null;
+  let queueInsertCount = 0;
+  let telegramSendCount = 0;
+  const nonces = new Set();
+  const attempts = new Map();
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            first: async () => {
+              if (sql.includes("INSERT INTO telegram_processed_updates")) {
+                if (updateState === null || updateState === "retry") {
+                  updateState = "processing";
+                  return { update_id: values[0] };
+                }
+                return null;
+              }
+              if (sql.includes("SELECT state FROM telegram_processed_updates")) {
+                return updateState ? { state: updateState } : null;
+              }
+              if (sql.includes("INSERT INTO bridge_nonces")) {
+                const nonceHash = values[0];
+                if (nonces.has(nonceHash)) return null;
+                nonces.add(nonceHash);
+                return { nonce_hash: nonceHash };
+              }
+              if (sql.startsWith("UPDATE telegram_jobs SET state='leased'")) {
+                if (queuedJobState !== "pending" || !queuedJob) return null;
+                if (queuedJobAttempts >= 8 || queuedJob.expires_at <= Math.floor(Date.now() / 1000)) return null;
+                queuedJobState = "leased";
+                leaseHash = values[0];
+                queuedJobAttempts += 1;
+                return {
+                  job_id: queuedJob.job_id,
+                  update_id: queuedJob.update_id,
+                  chat_id: queuedJob.chat_id,
+                  telegram_user_id: queuedJob.telegram_user_id,
+                  payload_ciphertext: queuedJob.payload_ciphertext,
+                  attempts: queuedJobAttempts,
+                };
+              }
+              if (sql.startsWith("UPDATE telegram_jobs SET state='sending'")) {
+                if (queuedJobState !== "leased" || values[1] !== leaseHash) return null;
+                queuedJobState = "sending";
+                return { chat_id: queuedJob.chat_id, update_id: queuedJob.update_id, attempts: queuedJobAttempts };
+              }
+              return null;
+            },
+            run: async () => {
+              if (sql.includes("INSERT OR IGNORE INTO telegram_jobs")) {
+                queueInsertCount += 1;
+                const [jobId, updateId, chatId, userId, ciphertext, ttl] = values;
+                queuedJob = {
+                  job_id: jobId, update_id: updateId, chat_id: chatId,
+                  telegram_user_id: userId, payload_ciphertext: ciphertext,
+                  expires_at: Math.floor(Date.now() / 1000) + ttl,
+                };
+                queuedJobState = "pending";
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("UPDATE telegram_processed_updates SET state='sending'")) {
+                if (updateState === "processing") updateState = "sending";
+              }
+              if (sql.includes("UPDATE telegram_processed_updates SET state='done'")) updateState = "done";
+              if (sql.includes("UPDATE telegram_jobs SET state='done'")) queuedJobState = "done";
+              if (sql.includes("INSERT INTO telegram_delivery_attempts")) {
+                attempts.set(values[0], { outcome: "started", channel: values[3] });
+              }
+              if (sql.includes("UPDATE telegram_delivery_attempts SET outcome=")) {
+                const attempt = attempts.get(values[5]);
+                if (attempt) attempt.outcome = values[0];
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      };
+    },
+  };
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /^https:\/\/api\.telegram\.org\/bot/);
+    telegramSendCount += 1;
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 987 } }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  const env = { ...bridgeEnv, DB: db };
+  const updateRequest = () => new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 887766,
+      message: {
+        from: { id: 123456789 }, chat: { id: 123456789, type: "private" },
+        text: "/task analysis.summarize | Verify bridge integration end to end",
+      },
+    }),
+  });
+  const signBridgeRequest = async (path, body, nonce) => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+    const bodyHash = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const signed = [timestamp, nonce, "POST", path, bodyHash].join("\n");
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(bridgeEnv.BRIDGE_SHARED_SECRET),
+      { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+    );
+    const signatureBytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signed)));
+    const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Bridge-Timestamp": timestamp,
+        "X-Bridge-Nonce": nonce,
+        "X-Bridge-Signature": signature,
+      },
+      body,
+    };
+  };
+  try {
+    const webhook = await worker.fetch(updateRequest(), env);
+    assert.equal(webhook.status, 200);
+    assert.deepEqual(await webhook.json(), { ok: true });
+    assert.equal(queueInsertCount, 1);
+    assert.equal(telegramSendCount, 0, "queued commands are not sent before EL_AI handles them");
+    assert.ok(queuedJob?.payload_ciphertext);
+    assert.equal(queuedJob.payload_ciphertext.includes("Verify bridge integration end to end"), false);
+
+    const pullBody = "{}";
+    const pullPath = "/bridge/pull";
+    const pullSigned = await signBridgeRequest(pullPath, pullBody, "integration-pull-nonce-0000000001");
+    const pullRequest = () => new Request("https://worker.example" + pullPath, pullSigned);
+    const pulled = await worker.fetch(pullRequest(), env);
+    assert.equal(pulled.status, 200);
+    const result = await pulled.json();
+    assert.ok(result.job);
+    assert.equal(result.job.job_id, queuedJob.job_id);
+    assert.equal(result.job.payload.command, "dispatch");
+    assert.equal(result.job.payload.text, "/task analysis.summarize | Verify bridge integration end to end");
+    assert.match(result.job.lease_token, /^[a-f0-9]{64}$/);
+    assert.equal(result.job.attempts, 1);
+    assert.equal(queuedJobState, "leased");
+
+    const replay = await worker.fetch(pullRequest(), env);
+    assert.equal(replay.status, 401, "HMAC nonce cannot be replayed");
+
+    const completePath = "/bridge/complete";
+    const completeBody = JSON.stringify({
+      job_id: result.job.job_id, lease_token: result.job.lease_token, reply: "Task accepted by EL_AI and Hub",
+    });
+    const completeSigned = await signBridgeRequest(completePath, completeBody, "integration-complete-nonce-0001");
+    const completed = await worker.fetch(new Request("https://worker.example" + completePath, completeSigned), env);
+    assert.equal(completed.status, 200);
+    assert.deepEqual(await completed.json(), { ok: true });
+    assert.equal(queuedJobState, "done");
+    assert.equal(telegramSendCount, 1);
+    assert.equal([...attempts.values()].filter((attempt) => attempt.outcome === "delivered").length, 1);
+
+    const duplicate = await worker.fetch(updateRequest(), env);
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), { ok: true, duplicate: true });
+    assert.equal(queueInsertCount, 1, "duplicate Telegram updates cannot create another task");
+    assert.equal(telegramSendCount, 1, "duplicate updates cannot create another Telegram reply");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
