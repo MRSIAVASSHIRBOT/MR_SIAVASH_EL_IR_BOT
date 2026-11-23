@@ -1,14 +1,12 @@
 """SQLite compatibility tests for ordered Cloudflare D1 migrations."""
 
-from __future__ import annotations
-
-import os
+import pathlib
 import sqlite3
 import unittest
 
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MIGRATIONS = os.path.join(ROOT, "cloudflare", "migrations")
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "cloudflare" / "migrations"
 
 
 LEGACY_SCHEMA = """
@@ -76,8 +74,7 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.db.close()
 
     def apply_migration(self, name: str) -> None:
-        with open(os.path.join(MIGRATIONS, name), encoding="utf-8") as migration_file:
-            self.db.executescript(migration_file.read())
+        self.db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
 
     def test_ordered_migrations_preserve_data_and_add_delivery_state(self) -> None:
         self.apply_migration("0002_delivery_unknown.sql")
