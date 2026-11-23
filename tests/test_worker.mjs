@@ -24,9 +24,11 @@ function updateOnlyDb() {
       return {
         bind(...values) {
           return {
-            first: async () => sql.includes("INSERT INTO telegram_processed_updates")
-              ? { update_id: values[0] }
-              : null,
+            first: async () => {
+              if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+              if (sql.includes("INSERT INTO telegram_processed_updates")) return { update_id: values[0] };
+              return null;
+            },
             run: async () => ({ success: true }),
           };
         },
