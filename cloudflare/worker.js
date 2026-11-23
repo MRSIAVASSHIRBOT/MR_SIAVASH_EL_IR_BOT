@@ -5,9 +5,24 @@ const JOB_TTL_SECONDS = 7 * 24 * 60 * 60;
 const UPDATE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const DELIVERY_RETRY_MAX_SECONDS = 300;
 const HUB_CLIENT_ID_DEFAULT = "3a1c9d72-6f84-4b35-9e21-7d0c8a6f4b52";
-const TELEGRAM_WEBHOOK_URL = "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev/telegram/webhook";
+const TELEGRAM_WEBHOOK_PATH = "/telegram/webhook";
 const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function getTelegramWebhookUrl(env) {
+  if (typeof env.TELEGRAM_WEBHOOK_URL !== "string") return null;
+  const candidate = env.TELEGRAM_WEBHOOK_URL.trim();
+  if (!candidate || candidate.length > 2048) return null;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return null;
+    if (url.pathname !== TELEGRAM_WEBHOOK_PATH || url.search || url.hash) return null;
+    const host = url.hostname.toLowerCase();
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "0.0.0.0" || host === "127.0.0.1" || host === "::1") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -221,15 +236,17 @@ async function sendMessage(env, chatId, text, delivery = null) {
   }
 }
 async function registerWebhook(env) {
+  const webhookUrl = getTelegramWebhookUrl(env);
+  if (!webhookUrl) throw new Error("Telegram webhook URL is missing or invalid");
   const registered = await telegramCall(env, "setWebhook", {
-    url: TELEGRAM_WEBHOOK_URL,
+    url: webhookUrl,
     secret_token: env.TELEGRAM_WEBHOOK_SECRET,
     allowed_updates: ["message"],
     drop_pending_updates: false,
   });
   if (registered !== true) throw new Error("Telegram did not confirm webhook registration");
   const info = await telegramCall(env, "getWebhookInfo", {});
-  if (info?.url !== TELEGRAM_WEBHOOK_URL) throw new Error("Telegram webhook read-back did not match");
+  if (info?.url !== webhookUrl) throw new Error("Telegram webhook read-back did not match");
   return info;
 }
 
@@ -238,6 +255,7 @@ function validateTelegramEnvironment(env) {
     return "Telegram bot credentials are missing";
   }
   if (!env.DB || typeof env.DB.prepare !== "function") return "D1 database binding is missing";
+  if (!getTelegramWebhookUrl(env)) return "Telegram webhook URL is missing or invalid";
   if (!/^\d{1,20}$/.test(String(env.ALLOWED_TELEGRAM_USER_ID || ""))) return "Owner Telegram ID is invalid";
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(String(env.TELEGRAM_WEBHOOK_SECRET))) return "Telegram webhook secret format is invalid";
   return null;
@@ -563,7 +581,7 @@ export default {
         return json({
           ok: true,
           webhook_registered: true,
-          webhook_url: TELEGRAM_WEBHOOK_URL,
+          webhook_url: getTelegramWebhookUrl(env),
           pending_update_count: Number(info.pending_update_count || 0),
         });
       } catch {
