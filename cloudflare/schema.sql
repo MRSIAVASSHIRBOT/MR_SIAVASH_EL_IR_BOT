@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS telegram_processed_updates (
     lease_until INTEGER NOT NULL,
     processed_at INTEGER,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    expires_at INTEGER NOT NULL DEFAULT 0
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    lease_token_hash TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_telegram_processed_updates_processed_at

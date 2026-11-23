@@ -90,6 +90,7 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.db.commit()
 
         self.apply_migration("0003_delivery_retry_policy.sql")
+        self.apply_migration("0004_webhook_update_lease_fencing.sql")
 
         session = self.db.execute("SELECT * FROM telegram_sessions WHERE client_id='client'").fetchone()
         self.assertIsNotNone(session)
@@ -98,6 +99,8 @@ class DeliveryMigrationTests(unittest.TestCase):
         done = self.db.execute("SELECT * FROM telegram_processed_updates WHERE update_id=100").fetchone()
         unknown = self.db.execute("SELECT * FROM telegram_processed_updates WHERE update_id=101").fetchone()
         self.assertEqual(done["state"], "done")
+        self.assertIsNone(done["lease_token_hash"])
+        self.assertIsNone(unknown["lease_token_hash"])
         self.assertEqual(done["attempts"], 0)
         self.assertGreater(done["expires_at"], 0)
         self.assertEqual(unknown["state"], "delivery_unknown")
@@ -137,6 +140,7 @@ class DeliveryMigrationTests(unittest.TestCase):
     def test_delivery_attempts_enforce_unique_identity_and_allowed_states(self) -> None:
         self.apply_migration("0002_delivery_unknown.sql")
         self.apply_migration("0003_delivery_retry_policy.sql")
+        self.apply_migration("0004_webhook_update_lease_fencing.sql")
         insert = ("attempt-x", 1, None, "webhook", "started", 1)
         self.db.execute(
             "INSERT INTO telegram_delivery_attempts (attempt_id, update_id, job_id, channel, outcome, started_at) VALUES (?, ?, ?, ?, ?, ?)",

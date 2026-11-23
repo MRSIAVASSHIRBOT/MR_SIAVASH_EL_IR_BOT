@@ -76,6 +76,7 @@ processing / retry ──safe retry──► processing
 
 1. `cloudflare/migrations/0002_delivery_unknown.sql` وضعیت `delivery_unknown` را اضافه می‌کند.
 2. `cloudflare/migrations/0003_delivery_retry_policy.sql` stateهای `failed` و `expired`، شمارندهٔ attempts، TTL، `available_at`، `last_error` و جدول attempt audit را اضافه می‌کند.
+3. `cloudflare/migrations/0004_webhook_update_lease_fencing.sql` ستون nullable `lease_token_hash` را اضافه می‌کند تا فقط مالک فعلی lease بتواند وضعیت webhook update را تغییر دهد. رکوردهای موجود با مقدار NULL حفظ می‌شوند و هر claim جدید hash توکن خودش را ثبت می‌کند. این تغییر افزایشی است؛ rollback کد Worker قدیمی می‌تواند ستون اضافی را نادیده بگیرد.
 
 Migration شمارهٔ ۰۰۰۳ رکوردهای قبلی، ciphertextها و stateهای قرنطینه را حفظ می‌کند. بعد از اجرای هر migration، تعداد رکوردها و stateها را بررسی کن. تا زمانی که داده‌های `delivery_unknown` تعیین تکلیف نشده‌اند، constraint قدیمی را برنگردان.
 
