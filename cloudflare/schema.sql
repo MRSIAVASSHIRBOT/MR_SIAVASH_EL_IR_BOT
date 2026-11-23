@@ -9,9 +9,11 @@ CREATE TABLE IF NOT EXISTS telegram_sessions (
 
 CREATE TABLE IF NOT EXISTS telegram_processed_updates (
     update_id INTEGER PRIMARY KEY,
-    state TEXT NOT NULL CHECK (state IN ('processing', 'retry', 'done')),
+    state TEXT NOT NULL CHECK (state IN ('processing', 'retry', 'sending', 'delivery_unknown', 'done', 'failed', 'expired')),
     lease_until INTEGER NOT NULL,
-    processed_at INTEGER
+    processed_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    expires_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_telegram_processed_updates_processed_at
@@ -23,19 +25,43 @@ CREATE TABLE IF NOT EXISTS telegram_jobs (
     chat_id INTEGER NOT NULL,
     telegram_user_id INTEGER NOT NULL,
     payload_ciphertext TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'leased', 'sending', 'done')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'leased', 'sending', 'delivery_unknown', 'done', 'failed', 'expired')),
     lease_until INTEGER NOT NULL DEFAULT 0,
     lease_token_hash TEXT,
-    attempts INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    available_at INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_telegram_jobs_pending
-    ON telegram_jobs (state, lease_until, created_at);
+    ON telegram_jobs (state, available_at, lease_until, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_telegram_jobs_updated_at
     ON telegram_jobs (updated_at);
+
+CREATE TABLE IF NOT EXISTS telegram_delivery_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    update_id INTEGER,
+    job_id TEXT,
+    channel TEXT NOT NULL CHECK (channel IN ('webhook', 'bridge')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('started', 'delivered', 'rejected', 'ambiguous')),
+    http_status INTEGER,
+    telegram_error_code INTEGER,
+    retry_after INTEGER,
+    error_kind TEXT,
+    started_at INTEGER NOT NULL,
+    completed_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_telegram_delivery_attempts_update
+    ON telegram_delivery_attempts (update_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_telegram_delivery_attempts_job
+    ON telegram_delivery_attempts (job_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_telegram_delivery_attempts_started_at
+    ON telegram_delivery_attempts (started_at);
 
 CREATE TABLE IF NOT EXISTS bridge_nonces (
     nonce_hash TEXT PRIMARY KEY,

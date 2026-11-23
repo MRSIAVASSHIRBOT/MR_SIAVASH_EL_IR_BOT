@@ -1,93 +1,75 @@
 # MR_SIAVASH_EL_IR_BOT
 
-ربات تلگرام مستقل با لایهٔ Cloudflare Worker و اتصال امن به MR_SIAVASH_HUB_AI از طریق Local Bridge.
+ربات تلگرام با لایهٔ Cloudflare Worker، صف پایدار D1 و اتصال امضاشده به مصرف‌کنندهٔ Bridge در `MR_SIAVASH_EL_AI` و سپس APIهای مجاز `MR_SIAVASH_HUB_AI`.
 
-## معماری پیشنهادی
+## معماری
 
-- Telegram به Cloudflare Worker متصل می‌شود؛ Worker فقط لبهٔ عمومی دریافت پیام است.
-- Worker فرمان‌های مجاز را پس از رمزنگاری AES-256-GCM در D1 صف می‌کند.
-- Local Bridge از سیستم کاربر اتصال HTTPS خروجی به Worker برقرار می‌کند و فرمان‌ها را دریافت می‌کند.
-- Bridge فقط از طریق 127.0.0.1 به API محلی HUB متصل می‌شود.
-- احراز هویت Bridge با HMAC-SHA256، timestamp، nonce یک‌بارمصرف و جلوگیری از replay انجام می‌شود.
-- اعتبارنامه‌های جفت‌سازی HUB فقط در OS Keyring ذخیره می‌شوند؛ هیچ fallback به فایل متنی وجود ندارد.
+- Telegram فقط به Cloudflare Worker از طریق HTTPS webhook متصل می‌شود.
+- Worker پیام‌های مالک را اعتبارسنجی می‌کند، payload را با AES-256-GCM رمز می‌کند و Job را در D1 ذخیره می‌کند.
+- EL_AI در حالت `TELEGRAM_TRANSPORT=cloudflare_bridge` با HMAC-SHA256 و nonce یک‌بارمصرف Job را از Worker می‌گیرد و پس از پردازش، نتیجه را به مسیر completion می‌فرستد.
+- EL_AI فرمان را با allowlist و شناسهٔ مالک کنترل می‌کند و از HubClient و APIهای اختصاصی `/integrations/telegram` استفاده می‌کند؛ Hub همچنان scope، مالکیت، idempotency، policy و approval را کنترل می‌کند.
+- EL_AI می‌تواند Hub محلی را از طریق `127.0.0.1` فراخوانی کند. هیچ پورت Hub عمومی یا tunnel ایجاد نمی‌شود.
+- اعتبارنامه‌های pairing مربوط به Hub در EL_AI از طریق OS Keyring ذخیره می‌شوند. Secret مشترک Bridge در secret store دو runtime نگهداری می‌شود.
 
-**هیچ پورت HUB عمومی نمی‌شود، Tunnel ایجاد نمی‌شود و HUB پشت Gateway عمومی MR_SIAVASH_AI قرار نمی‌گیرد.**
+## Delivery و جلوگیری از Duplicate
 
-## قابلیت‌های نسخهٔ امن
+- Jobها از `pending` به `leased` و سپس `sending` می‌روند؛ فقط پاسخ موفق تأییدشده به `done` ختم می‌شود.
+- تعداد تلاش محدود به ۸ و TTL پیش‌فرض Job/Update هفت روز است. پاسخ Telegram 429 با `retry_after` و backoff محدود زمان‌بندی می‌شود.
+- Timeout، خطای شبکه، پاسخ نامعتبر و شکست نهایی‌سازی D1 پس از send به `delivery_unknown` منتهی می‌شود؛ چنین پیام‌هایی هرگز خودکار دوباره ارسال نمی‌شوند.
+- هر ارسال در `telegram_delivery_attempts` audit می‌شود و Cron داده‌های terminal قدیمی را پس از ۳۰ روز نگه‌داری/پاک‌سازی می‌کند. `delivery_unknown` از cleanup مستثناست.
+- Hub با idempotency key پایدار از Taskهای تکراری جلوگیری می‌کند و policy/approval را دور نمی‌زند.
 
-- فرمان‌های /start، /help، /id و /pairinfo
-- جفت‌سازی یک‌بارمصرف با /pair CODE
-- بررسی وضعیت HUB با /status
-- مشاهدهٔ حداکثر ۱۰ کار اخیر با /tasks فقط در صورت اعطای صریح tasks:read
-- دریافت نتیجهٔ نهایی یک کار با /taskresult UUID فقط در صورت اعطای صریح tasks:result و مالکیت همان کلاینت
-- ثبت کار با /task TYPE | DESCRIPTION فقط در صورت اعطای tasks:create؛ تصمیم ریسک و صف‌بندی فقط توسط سیاست HUB انجام می‌شود
-- کلید Idempotency پایدار برای جلوگیری از ثبت تکراری هنگام تلاش مجدد صف
-- کارهای پرریسک در وضعیت انتظار تأیید مالک باقی می‌مانند؛ ربات هیچ مسیر تأییدی ندارد
-- محدودسازی پیام‌ها به حساب مالک و چت خصوصی
-- صف رمزنگاری‌شده، idempotency، lease و محافظت در برابر replay
-- نگهداری امن اعتبارنامه‌ها با Python Keyring
-- CI برای آزمون‌های Python و Cloudflare Worker
+## قابلیت‌های فعلی
 
-## راه‌اندازی Local Bridge
+- `/start`، `/help`، `/id` و `/pairinfo` در Worker اجرا می‌شوند.
+- `/pair CODE`، `/hub`، `/tasks` و فرمان‌های موجود در allowlist در مسیر Bridge رمزنگاری‌شده پردازش می‌شوند.
+- `/task TYPE | DESCRIPTION` و `/taskresult UUID` در مرز Worker اعتبارسنجی می‌شوند و در EL_AI/Hub دوباره کنترل scope و policy می‌شوند.
+- حالت محلی Long Polling برای توسعه و bootstrap حفظ شده است؛ آن را هم‌زمان با Webhook همان token اجرا نکن.
+- فایل قدیمی `bot_server.py` برای حفظ تاریخچه باقی مانده و توسط این نسخهٔ امن اجرا نمی‌شود؛ قابلیت‌های پرخطر آن توسعه داده نمی‌شوند.
 
-پیش‌نیازها: Python 3.10+، اجرای محلی MR_SIAVASH_HUB_AI، و یک backend معتبر OS Keyring.
+## راه‌اندازی توسعه
+
+نیازمندی‌ها: Python 3.11 یا 3.12، Node.js 22، و یک D1 توسعهٔ مجزا.
 
 ```powershell
 Copy-Item .env.example .env
 python -m pip install -r requirements.txt
-```
-
-در فایل محلی .env مقدارهای TELEGRAM_OWNER_ID، BRIDGE_BASE_URL، HUB_API_BASE_URL و HUB_CLIENT_ID را تنظیم کن. آدرس HUB باید http://127.0.0.1:8000 باقی بماند.
-
-Secret مشترک Worker و Bridge را در Cloudflare تنظیم کن، سپس همان مقدار را در Keyring سیستم ذخیره کن:
-
-```powershell
-python bridge.py --init-secret
-python bridge.py
-```
-
-ورودی Secret هنگام راه‌اندازی مخفی است. اگر OS Keyring در دسترس نباشد، Bridge متوقف می‌شود و هیچ اعتبارنامه‌ای را در فایل plaintext ذخیره نمی‌کند.
-
-راهنمای کامل استقرار Worker، تنظیم D1، secretها، ثبت Webhook و جفت‌سازی در cloudflare/README.md قرار دارد.
-
-## دریافت شناسه مالک پیش از راه‌اندازی Webhook
-
-اگر شناسه عددی تلگرام را نمی‌دانی، پیش از ثبت Webhook می‌توانی موقتاً از حالت Long Polling استفاده کنی:
-
-1. در فایل محلی .env توکن ربات را در TELEGRAM_BOT_TOKEN قرار بده و ALLOWED_USER_IDS را خالی بگذار.
-2. اجرا کن: python bot.py
-3. در گفت‌وگوی خصوصی ربات، فرمان /id را بفرست و شناسه را یادداشت کن.
-4. برنامه را با Ctrl+C متوقف کن.
-5. شناسه را در TELEGRAM_OWNER_ID قرار بده و سپس برای راه‌اندازی Worker و ثبت Webhook اقدام کن.
-
-این حالت فقط برای bootstrap است. اگر برای ربات Webhook فعالی وجود داشته باشد، bot.py عمداً Long Polling را شروع نمی‌کند و Webhook را حذف نمی‌کند. پس از ثبت Webhook، bot.py و Local Bridge را با هم جایگزین روش دریافت update نکن؛ برای اتصال HUB فقط bridge.py را اجرا کن.
-
-## Long Polling محلی
-
-فایل bot.py همچنان به‌عنوان حالت مستقل و محلی Long Polling حفظ شده است. برای یک توکن واحد، آن را هم‌زمان با Webhook فعال نکن؛ Telegram برای هر ربات یک روش دریافت update فعال دارد. پیش از تغییر روش، Webhook فعلی را بررسی کن.
-
-## فایل قدیمی
-
-bot_server.py از نسخهٔ قدیمی مخزن است و این نسخهٔ امن آن را اجرا یا import نمی‌کند. برای حفظ تاریخچه حذف نشده و قابلیت‌های پرخطر آن توسعه داده نمی‌شود.
-
-## آزمون‌ها
-
-```powershell
-python -m pip install -r requirements.txt
+npm run test:worker
 python -m compileall -q bot.py bridge.py scripts tests
 python -m unittest discover -s tests -v
-npm run test:worker
 ```
 
-## اسرار و امنیت
+برای پیکربندی مستقل Cloudflare توسعه، `cloudflare/wrangler.dev.jsonc.example` را به `cloudflare/wrangler.dev.jsonc` کپی کن، شناسهٔ D1 توسعه و hostname را جایگزین کن و Secretها را فقط با Wrangler Secret Store اضافه کن. فایل محلی در `.gitignore` قرار دارد.
 
-- توکن Telegram، Webhook secret، Queue encryption key و Bridge shared secret را در Git، Issue یا گفتگو قرار نده.
-- Hub access/refresh tokens در OS Keyring ذخیره می‌شوند.
-- Pairing code در D1 به‌صورت رمزنگاری‌شده ذخیره می‌شود.
-- Bridge فقط APIهای اختصاصی Telegram HUB را فراخوانی می‌کند.
-- اجرای shell، اجرای مستقیم Agent، تصمیم تأیید، انتشار محتوا و ابزارهای دلخواه در این نسخه در دسترس نیست. ثبت Task فقط از مسیر سیاست HUB و با مجوز tasks:create انجام می‌شود.
-- مجوز پیش‌فرض status:read است؛ tasks:read و tasks:create فقط با رضایت صریح مالک فعال می‌شوند.
+راهنمای Migrationهای D1، تنظیم Worker، متغیرهای EL_AI، health/readiness، پایش و acceptance checklist در [`cloudflare/README.md`](cloudflare/README.md) است.
 
-## وضعیت
+## تنظیمات اتصال EL_AI
 
-کد Local Bridge و صف رمزنگاری‌شده در شاخهٔ توسعه پیاده‌سازی شده‌اند؛ تا زمان اجرای CI، تنظیم secretها، ثبت webhook، جفت‌سازی واقعی و آزمون رفت‌وبرگشت تلگرام، سرویس عملیاتی و زنده محسوب نمی‌شود.
+مصرف‌کنندهٔ اصلی Bridge در مخزن `MR_SIAVASH_EL_AI` قرار دارد. در محیط EL_AI، این مقادیر اصلی هستند:
+
+```dotenv
+TELEGRAM_TRANSPORT=cloudflare_bridge
+TELEGRAM_BRIDGE_URL=https://YOUR_DEV_WORKER_HOST
+TELEGRAM_BRIDGE_SHARED_SECRET=<same-secret-as-worker>
+TELEGRAM_OWNER_IDS=<numeric-owner-id>
+HUB_INTEGRATION_ENABLED=true
+HUB_API_BASE_URL=http://127.0.0.1:8000
+```
+
+برای `cloudflare_bridge`، EL_AI به owner ID و Hub integration فعال نیاز دارد؛ Telegram bot token در Worker می‌ماند. Hub راه‌دور فقط با HTTPS و opt-in صریح `HUB_ALLOW_REMOTE=true` مجاز است.
+
+## CI
+
+GitHub Actions شامل این بررسی‌هاست:
+
+- تست‌های Python روی 3.11 و 3.12، compile و Ruff
+- تست‌های Worker روی Node.js 22
+- ممیزی آسیب‌پذیری dependencyهای Python
+- ممیزی امنیت workflowها
+- آزمون مهاجرت D1 با SQLite برای حفظ داده و محدودیت stateها
+
+## محدودیت عملیاتی
+
+CI و تست‌های شبیه‌سازی‌شده، صحت کد و قرارداد را بررسی می‌کنند؛ اما جایگزین smoke test واقعی نیستند. تا وقتی D1 Migrationها، Secrets، Telegram webhook، pairing، مجوزهای Hub و round-trip واقعی در محیط کنترل‌شده تأیید نشده‌اند، این شاخه یا Worker را production-ready تلقی نکن.
+
+در این تغییرات هیچ Secret، Cloudflare production config، D1 زنده، Telegram webhook واقعی یا deployment تولیدی تغییر داده نشده است.

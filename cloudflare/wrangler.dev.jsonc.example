@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mr-siavash-el-ir-bot-dev",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-23",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "ALLOWED_TELEGRAM_USER_ID": "REPLACE_WITH_TEST_OWNER_ID",
+    "TELEGRAM_WEBHOOK_URL": "https://REPLACE_WITH_DEV_WORKER_HOST/telegram/webhook"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mr-siavash-el-ir-bot-dev-state",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  }
+}
+
