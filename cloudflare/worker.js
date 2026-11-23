@@ -173,7 +173,7 @@ export function classifyTelegramDeliveryResponse(responseOk, data) {
 async function telegramCall(env, method, payload) {
   let response;
   try {
-    response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
@@ -181,27 +181,45 @@ async function telegramCall(env, method, payload) {
       redirect: "error",
     });
   } catch {
-    throw new TelegramDeliveryError("ambiguous");
+    throw new TelegramDeliveryError("ambiguous", { errorKind: "network_or_timeout" });
   }
   const data = await response.json().catch(() => null);
   const outcome = classifyTelegramDeliveryResponse(response.ok, data);
-  if (outcome !== "delivered") throw new TelegramDeliveryError(outcome);
+  if (outcome !== "delivered") {
+    throw new TelegramDeliveryError(outcome, {
+      httpStatus: response.status,
+      telegramErrorCode: Number.isInteger(data?.error_code) ? data.error_code : null,
+      retryAfterSeconds: Number.isInteger(data?.parameters?.retry_after) ? data.parameters.retry_after : null,
+      errorKind: outcome === "rejected" ? "telegram_rejected" : "malformed_response",
+    });
+  }
   return data.result;
 }
 
-async function sendMessage(env, chatId, text, updateId = null) {
-  if (Number.isSafeInteger(updateId)) {
+async function sendMessage(env, chatId, text, delivery = null) {
+  const context = delivery && typeof delivery === "object"
+    ? delivery
+    : { updateId: Number.isSafeInteger(delivery) ? delivery : null, channel: "webhook" };
+  if (Number.isSafeInteger(context.updateId)) {
     await env.DB.prepare(
-      "UPDATE telegram_processed_updates SET state='sending', lease_until=unixepoch()+15 WHERE update_id=? AND state='processing'",
-    ).bind(updateId).run();
+      "UPDATE telegram_processed_updates SET state='sending', lease_until=unixepoch()+30 WHERE update_id=? AND state='processing'",
+    ).bind(context.updateId).run();
   }
-  await telegramCall(env, "sendMessage", {
-    chat_id: chatId,
-    text: String(text).slice(0, 4000),
-    disable_web_page_preview: true,
-  });
+  const attemptId = await recordDeliveryAttempt(env, context);
+  try {
+    const result = await telegramCall(env, "sendMessage", {
+      chat_id: chatId,
+      text: String(text).slice(0, 4000),
+      disable_web_page_preview: true,
+    });
+    await finishDeliveryAttempt(env, attemptId, "delivered");
+    return result;
+  } catch (error) {
+    const outcome = error instanceof TelegramDeliveryError ? error.outcome : "ambiguous";
+    await finishDeliveryAttempt(env, attemptId, outcome, error);
+    throw error;
+  }
 }
-
 async function registerWebhook(env) {
   const registered = await telegramCall(env, "setWebhook", {
     url: TELEGRAM_WEBHOOK_URL,
