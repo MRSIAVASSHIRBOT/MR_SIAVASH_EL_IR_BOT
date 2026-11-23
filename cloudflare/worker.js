@@ -407,7 +407,12 @@ async function handleTelegramMessage(env, update) {
       return;
     }
     if (!validBridgeDispatchText(text)) {
-      await sendMessage(env, chatId, "ساختار فرمان معتبر نیست یا فرمان در Bridge مجاز نیست.", update.update_id);
+      const validationMessage = command === "/task"
+        ? "فرمت صحیح: /task نوع.کار | شرح کار (حداکثر ۵۰۰ نویسه)"
+        : command === "/taskresult"
+          ? "فرمت صحیح: /taskresult شناسه کامل UUID"
+          : "ساختار فرمان معتبر نیست یا فرمان در Bridge مجاز نیست.";
+      await sendMessage(env, chatId, validationMessage, update.update_id);
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: "dispatch", text });
