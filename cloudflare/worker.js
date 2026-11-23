@@ -144,6 +144,13 @@ class TelegramDeliveryError extends Error {
   }
 }
 
+class WebhookLeaseLostError extends Error {
+  constructor() {
+    super("Telegram webhook update lease is no longer owned by this request");
+    this.name = "WebhookLeaseLostError";
+  }
+}
+
 export function retryDelaySeconds(attemptNumber, retryAfterSeconds = null) {
   const attempt = Number.isSafeInteger(attemptNumber) ? Math.max(1, attemptNumber) : 1;
   const exponential = Math.min(2 ** Math.min(attempt - 1, 8), DELIVERY_RETRY_MAX_SECONDS);
@@ -222,10 +229,18 @@ async function sendMessage(env, chatId, text, delivery = null) {
   const context = delivery && typeof delivery === "object"
     ? delivery
     : { updateId: Number.isSafeInteger(delivery) ? delivery : null, channel: "webhook" };
-  if (Number.isSafeInteger(context.updateId)) {
-    await env.DB.prepare(
-      "UPDATE telegram_processed_updates SET state='sending', lease_until=unixepoch()+30 WHERE update_id=? AND state='processing'",
-    ).bind(context.updateId).run();
+  if (context.channel === "webhook" && Number.isSafeInteger(context.updateId)) {
+    if (typeof context.leaseToken !== "string" || context.leaseToken.length !== 64) {
+      throw new WebhookLeaseLostError();
+    }
+    const leaseHash = await sha256Hex(context.leaseToken);
+    const transition = await env.DB.prepare(
+      "UPDATE telegram_processed_updates SET state='sending', lease_until=unixepoch()+30 WHERE update_id=? AND state='processing' AND lease_until >= unixepoch() AND lease_token_hash=?",
+    ).bind(context.updateId, leaseHash).run();
+    // D1 always returns meta.changes. Metadata-free test adapters remain compatible.
+    if (transition?.meta && Number(transition.meta.changes) !== 1) {
+      throw new WebhookLeaseLostError();
+    }
   }
   const attemptId = await recordDeliveryAttempt(env, context);
   try {
@@ -295,19 +310,24 @@ function validateBridgeEnvironment(env) {
 }
 
 async function claimUpdate(env, updateId) {
+  const leaseToken = Array.from(
+    crypto.getRandomValues(new Uint8Array(32)),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const leaseHash = await sha256Hex(leaseToken);
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()",
+    "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE state='sending' AND lease_until < unixepoch()",
   ).bind().run();
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='expired', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()",
+    "UPDATE telegram_processed_updates SET state='expired', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()",
   ).bind().run();
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()",
+    "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()",
   ).bind(MAX_DELIVERY_ATTEMPTS).run();
   const result = await env.DB.prepare(
-    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at, attempts, expires_at) VALUES (?, 'processing', unixepoch()+15, NULL, 1, unixepoch()+?) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15, attempts=telegram_processed_updates.attempts+1 WHERE telegram_processed_updates.state IN ('processing','retry') AND telegram_processed_updates.lease_until < unixepoch() AND telegram_processed_updates.expires_at > unixepoch() AND telegram_processed_updates.attempts < ? RETURNING update_id",
-  ).bind(updateId, UPDATE_TTL_SECONDS, MAX_DELIVERY_ATTEMPTS).first();
-  if (result) return "claimed";
+    "INSERT INTO telegram_processed_updates (update_id, state, lease_until, processed_at, attempts, expires_at, lease_token_hash) VALUES (?, 'processing', unixepoch()+15, NULL, 1, unixepoch()+?, ?) ON CONFLICT(update_id) DO UPDATE SET state='processing', lease_until=unixepoch()+15, lease_token_hash=excluded.lease_token_hash, attempts=telegram_processed_updates.attempts+1 WHERE telegram_processed_updates.state IN ('processing','retry') AND telegram_processed_updates.lease_until < unixepoch() AND telegram_processed_updates.expires_at > unixepoch() AND telegram_processed_updates.attempts < ? RETURNING update_id",
+  ).bind(updateId, UPDATE_TTL_SECONDS, leaseHash, MAX_DELIVERY_ATTEMPTS).first();
+  if (result) return { state: "claimed", leaseToken };
   const existing = await env.DB.prepare(
     "SELECT state FROM telegram_processed_updates WHERE update_id = ?",
   ).bind(updateId).first();
@@ -318,24 +338,27 @@ async function claimUpdate(env, updateId) {
   return "busy";
 }
 
-async function completeUpdate(env, updateId) {
-  await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='done', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state IN ('processing','sending')",
-  ).bind(updateId).run();
+async function completeUpdate(env, updateId, leaseToken) {
+  const leaseHash = await sha256Hex(leaseToken);
+  const result = await env.DB.prepare(
+    "UPDATE telegram_processed_updates SET state='done', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND lease_token_hash=? AND state IN ('processing','sending')",
+  ).bind(updateId, leaseHash).run();
+  return !result?.meta || Number(result.meta.changes) === 1;
 }
 
-async function releaseUpdate(env, updateId, attempts = 1) {
+async function releaseUpdate(env, updateId, leaseToken, attempts = 1) {
   // A failure before the send can be retried; a started send is never released.
+  const leaseHash = await sha256Hex(leaseToken);
   if (attempts >= MAX_DELIVERY_ATTEMPTS) {
     await env.DB.prepare(
-      "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state='processing'",
-    ).bind(updateId).run();
+      "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='processing' AND lease_token_hash=?",
+    ).bind(updateId, leaseHash).run();
     return;
   }
   const delay = retryDelaySeconds(attempts);
   await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+? WHERE update_id=? AND state='processing'",
-  ).bind(delay, updateId).run();
+    "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='processing' AND lease_token_hash=?",
+  ).bind(delay, updateId, leaseHash).run();
 }
 
 async function enqueueJob(env, updateId, chatId, userId, payload) {
@@ -383,7 +406,7 @@ function validBridgeDispatchText(text) {
   return true;
 }
 
-async function handleTelegramMessage(env, update) {
+async function handleTelegramMessage(env, update, leaseToken) {
   const message = update.message;
   if (!message || typeof message !== "object") return;
   const userId = Number(message.from?.id);
@@ -392,52 +415,52 @@ async function handleTelegramMessage(env, update) {
   const text = typeof message.text === "string" ? message.text.trim() : "";
   const { command, args } = parseTelegramCommand(text);
   if (command === "/start") {
-    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات اتصال /pairinfo و راهنما /help را بفرست.", update.update_id);
+    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات اتصال /pairinfo و راهنما /help را بفرست.", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (command === "/help") {
-    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — شناسه اتصال\n/pair CODE — اتصال امن به Hub\n/hub — وضعیت Hub\n/tasks — فهرست وظایف\n/task TYPE | DESCRIPTION — ثبت وظیفه از مسیر سیاست Hub\n/taskresult UUID — نتیجه وظیفه\nسایر فرمان‌های فعال EL_AI از طریق Bridge امن پردازش می‌شوند.", update.update_id);
+    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — شناسه اتصال\n/pair CODE — اتصال امن به Hub\n/hub — وضعیت Hub\n/tasks — فهرست وظایف\n/task TYPE | DESCRIPTION — ثبت وظیفه از مسیر سیاست Hub\n/taskresult UUID — نتیجه وظیفه\nسایر فرمان‌های فعال EL_AI از طریق Bridge امن پردازش می‌شوند.", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (command === "/id") {
-    await sendMessage(env, chatId, "شناسهٔ عددی تلگرام شما: " + userId, update.update_id);
+    await sendMessage(env, chatId, "شناسهٔ عددی تلگرام شما: " + userId, { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (command === "/pairinfo") {
     const clientId = String(env.HUB_CLIENT_ID || HUB_CLIENT_ID_DEFAULT);
     if (!CLIENT_ID_PATTERN.test(clientId)) {
-      await sendMessage(env, chatId, "شناسهٔ کلاینت در Worker معتبر نیست؛ تنظیمات سرویس را بررسی کن.", update.update_id);
+      await sendMessage(env, chatId, "شناسهٔ کلاینت در Worker معتبر نیست؛ تنظیمات سرویس را بررسی کن.", { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
-    await sendMessage(env, chatId, "شناسه تلگرام: " + userId + "\nشناسه کلاینت HUB: " + clientId + "\nسطح دسترسی پیشنهادی: status:read", update.update_id);
+    await sendMessage(env, chatId, "شناسه تلگرام: " + userId + "\nشناسه کلاینت HUB: " + clientId + "\nسطح دسترسی پیشنهادی: status:read", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (command === "/pair") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", update.update_id);
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
     if (args.length !== 1 || args[0].length < 32 || args[0].length > 128 || /\s/.test(args[0])) {
-      await sendMessage(env, chatId, "فرمت صحیح: /pair کد_یک‌بارمصرف", update.update_id);
+      await sendMessage(env, chatId, "فرمت صحیح: /pair کد_یک‌بارمصرف", { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: "pair", pairing_code: args[0] });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (command === "/status" || command === "/hub" || command === "/tasks") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", update.update_id);
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
     const normalized = command === "/tasks" ? "tasks" : "status";
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: normalized });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
   if (BRIDGE_OWNER_COMMANDS.has(command)) {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال EL_AI و HUB هنوز پیکربندی نشده است.", update.update_id);
+      await sendMessage(env, chatId, "اتصال EL_AI و HUB هنوز پیکربندی نشده است.", { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
     if (!validBridgeDispatchText(text)) {
@@ -446,14 +469,14 @@ async function handleTelegramMessage(env, update) {
         : command === "/taskresult"
           ? "فرمت صحیح: /taskresult شناسه کامل UUID"
           : "ساختار فرمان معتبر نیست یا فرمان در Bridge مجاز نیست.";
-      await sendMessage(env, chatId, validationMessage, update.update_id);
+      await sendMessage(env, chatId, validationMessage, { updateId: update.update_id, leaseToken, channel: "webhook" });
       return;
     }
     const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: "dispatch", text });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
+    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", { updateId: update.update_id, leaseToken, channel: "webhook" });
     return;
   }
-  await sendMessage(env, chatId, "این فرمان در Bridge فعال نیست. برای راهنما /help را بفرست.", update.update_id);
+  await sendMessage(env, chatId, "این فرمان در Bridge فعال نیست. برای راهنما /help را بفرست.", { updateId: update.update_id, leaseToken, channel: "webhook" });
 }
 async function bridgeSignatureValid(request, bodyBytes, env) {
   const timestamp = request.headers.get("X-Bridge-Timestamp") || "";
@@ -634,30 +657,40 @@ export default {
       const update = parsed.value;
       if (!Number.isSafeInteger(update.update_id) || update.update_id < 0) return json({ ok: true });
       let claim;
+      let claimState;
       try {
         claim = await claimUpdate(env, update.update_id);
-        if (claim === "done") return json({ ok: true, duplicate: true });
-        if (claim === "unknown") return json({ ok: true, delivery_unknown: true });
-        if (claim === "failed") return json({ ok: true, failed: true });
-        if (claim === "expired") return json({ ok: true, expired: true });
-        if (claim === "busy") return json({ error: "update_in_progress" }, 503);
-        await handleTelegramMessage(env, update);
-        await completeUpdate(env, update.update_id);
+        claimState = typeof claim === "string" ? claim : claim?.state;
+        if (claimState === "done") return json({ ok: true, duplicate: true });
+        if (claimState === "unknown") return json({ ok: true, delivery_unknown: true });
+        if (claimState === "failed") return json({ ok: true, failed: true });
+        if (claimState === "expired") return json({ ok: true, expired: true });
+        if (claimState === "busy") return json({ error: "update_in_progress" }, 503);
+        const leaseToken = claim.leaseToken;
+        await handleTelegramMessage(env, update, leaseToken);
+        if (!(await completeUpdate(env, update.update_id, leaseToken))) {
+          return json({ error: "update_lease_lost" }, 503);
+        }
         return json({ ok: true });
       } catch (error) {
-        if (claim === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "ambiguous") {
+        if (claimState === "claimed" && error instanceof WebhookLeaseLostError) {
+          return json({ error: "update_lease_lost" }, 503);
+        }
+        const leaseToken = claim?.leaseToken;
+        const leaseHash = typeof leaseToken === "string" ? await sha256Hex(leaseToken) : null;
+        if (claimState === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "ambiguous") {
           try {
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE update_id=? AND state='sending'",
-            ).bind(update.update_id).run();
+              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+            ).bind(update.update_id, leaseHash).run();
             return json({ ok: true, delivery_unknown: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
         }
-        if (claim === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "rejected") {
+        if (claimState === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "rejected") {
           try {
             const attempt = await env.DB.prepare(
-              "SELECT attempts FROM telegram_processed_updates WHERE update_id=?",
-            ).bind(update.update_id).first();
+              "SELECT attempts FROM telegram_processed_updates WHERE update_id=? AND lease_token_hash=?",
+            ).bind(update.update_id, leaseHash).first();
             const attempts = Number(attempt?.attempts || 1);
             const retryableRejection = error.telegramErrorCode === 429
               || (error.httpStatus !== null && error.httpStatus >= 500)
@@ -666,20 +699,20 @@ export default {
               const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
               const reason = error.telegramErrorCode === 429 ? "rate_limited" : "telegram_server_error";
               await env.DB.prepare(
-                "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+? WHERE update_id=? AND state='sending'",
-              ).bind(delay, update.update_id).run();
+                "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+              ).bind(delay, update.update_id, leaseHash).run();
               console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason }));
               return json({ error: "temporary_failure" }, 503, { "retry-after": String(delay) });
             }
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE update_id=? AND state='sending'",
-            ).bind(update.update_id).run();
+              "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+            ).bind(update.update_id, leaseHash).run();
             return json({ ok: true, failed: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
-        } else if (claim === "claimed") {
+        } else if (claimState === "claimed") {
           try {
-            const attempt = await env.DB.prepare("SELECT attempts FROM telegram_processed_updates WHERE update_id=?").bind(update.update_id).first();
-            await releaseUpdate(env, update.update_id, Number(attempt?.attempts || 1));
+            const attempt = await env.DB.prepare("SELECT attempts FROM telegram_processed_updates WHERE update_id=? AND lease_token_hash=?").bind(update.update_id, leaseHash).first();
+            await releaseUpdate(env, update.update_id, leaseToken, Number(attempt?.attempts || 1));
           } catch { /* lease expires */ }
         }
         const reason = error instanceof TelegramDeliveryError ? error.errorKind : "internal_error";
@@ -712,9 +745,9 @@ export default {
   async scheduled(_event, env) {
     if (!env.DB || typeof env.DB.prepare !== "function") return;
     await Promise.all([
-      env.DB.prepare("UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0 WHERE state='sending' AND lease_until < unixepoch()").run(),
-      env.DB.prepare("UPDATE telegram_processed_updates SET state='expired', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()").run(),
-      env.DB.prepare("UPDATE telegram_processed_updates SET state='failed', lease_until=0, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE state='sending' AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='expired', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE state IN ('processing','retry') AND expires_at > 0 AND expires_at <= unixepoch() AND lease_until < unixepoch()").run(),
+      env.DB.prepare("UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE state IN ('processing','retry') AND attempts >= ? AND expires_at > unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
       env.DB.prepare("UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, last_error='expired_sending_lease', updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()").run(),
       env.DB.prepare("UPDATE telegram_jobs SET state='expired', lease_until=0, lease_token_hash=NULL, last_error='job_ttl_elapsed', updated_at=unixepoch() WHERE state IN ('pending','leased') AND expires_at <= unixepoch() AND lease_until < unixepoch()").run(),
       env.DB.prepare("UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error='retry_limit_reached', updated_at=unixepoch() WHERE state IN ('pending','leased') AND attempts >= ? AND available_at <= unixepoch() AND lease_until < unixepoch()").bind(MAX_DELIVERY_ATTEMPTS).run(),
