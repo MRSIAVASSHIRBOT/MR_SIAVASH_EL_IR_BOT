@@ -559,7 +559,15 @@ export default {
       return json({ status: "ok", service: "mr-siavash-el-ir-bot-edge" });
     }
     if (request.method === "GET" && url.pathname === "/ready") {
-      const ready = validateTelegramEnvironment(env) === null;
+      let ready = validateTelegramEnvironment(env) === null;
+      if (ready) {
+        try {
+          const probe = await env.DB.prepare("SELECT 1 AS ok").first();
+          ready = Number(probe?.ok) === 1;
+        } catch {
+          ready = false;
+        }
+      }
       return json(
         { status: ready ? "ready" : "not_ready", service: "mr-siavash-el-ir-bot-edge" },
         ready ? 200 : 503,
