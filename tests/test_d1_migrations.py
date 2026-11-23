@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import unittest
-from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
-MIGRATIONS = ROOT / "cloudflare" / "migrations"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MIGRATIONS = os.path.join(ROOT, "cloudflare", "migrations")
 
 
 LEGACY_SCHEMA = """
@@ -76,7 +76,8 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.db.close()
 
     def apply_migration(self, name: str) -> None:
-        self.db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
+        with open(os.path.join(MIGRATIONS, name), encoding="utf-8") as migration_file:
+            self.db.executescript(migration_file.read())
 
     def test_ordered_migrations_preserve_data_and_add_delivery_state(self) -> None:
         self.apply_migration("0002_delivery_unknown.sql")
