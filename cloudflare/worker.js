@@ -315,26 +315,44 @@ async function enqueueJob(env, updateId, chatId, userId, payload) {
   return Boolean(existing);
 }
 
+const BRIDGE_OWNER_COMMANDS = new Set([
+  "/hub", "/tasks", "/memory", "/memoryentry", "/memoryapprove",
+  "/memorydream", "/memorycheck", "/task", "/taskstatus", "/taskprogress",
+  "/taskplan", "/agentplan", "/taskplanrun", "/taskplans", "/taskplanstatus",
+  "/taskplancancel", "/taskplanpause", "/taskplanresume", "/taskresult",
+  "/taskcancel", "/taskhistory", "/videoproviders", "/videoroute",
+  "/videohistory", "/videostatus", "/videocancel", "/videodrafts",
+  "/videorenders", "/videorendercheck", "/videorender",
+  "/videorenderstatus", "/videorendercancel", "/videoscenes",
+  "/videoscenestatus", "/videoscenecancel", "/videoscenehistory",
+  "/videosceneexport",
+]);
+
+function validBridgeDispatchText(text) {
+  if (typeof text !== "string" || !text || text.length > 4096 || text !== text.trim()) return false;
+  if (/[\u0000-\u001f\u007f]/.test(text)) return false;
+  const command = text.split(/\s+/, 1)[0].split("@", 1)[0].toLowerCase();
+  return BRIDGE_OWNER_COMMANDS.has(command);
+}
+
 async function handleTelegramMessage(env, update) {
   const message = update.message;
   if (!message || typeof message !== "object") return;
   const userId = Number(message.from?.id);
   const chatId = Number(message.chat?.id);
-  if (message.chat?.type !== "private" || userId !== Number(env.ALLOWED_TELEGRAM_USER_ID) || !Number.isSafeInteger(chatId)) {
-    return;
-  }
+  if (message.chat?.type !== "private" || userId !== Number(env.ALLOWED_TELEGRAM_USER_ID) || !Number.isSafeInteger(chatId)) return;
   const text = typeof message.text === "string" ? message.text.trim() : "";
   const { command, args } = parseTelegramCommand(text);
   if (command === "/start") {
-    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات جفت‌سازی /pairinfo و برای اتصال /pair CODE را بفرست.", update.update_id);
+    await sendMessage(env, chatId, "سلام ✨ ربات MR_SIAVASH_EL_IR_BOT آماده است. برای اطلاعات اتصال /pairinfo و راهنما /help را بفرست.", update.update_id);
     return;
   }
   if (command === "/help") {
-    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — اطلاعات جفت‌سازی\n/pair CODE — جفت‌سازی با HUB محلی\n/status — وضعیت HUB\n/tasks — فهرست کارها (در صورت داشتن مجوز)\n/task TYPE | DESCRIPTION — ثبت کار از مسیر سیاست HUB (نیازمند tasks:create)\n/taskresult UUID — دریافت نتیجه نهایی کار (نیازمند tasks:result)", update.update_id);
+    await sendMessage(env, chatId, "فرمان‌ها:\n/start — شروع\n/help — راهنما\n/id — شناسه تلگرام\n/pairinfo — شناسه اتصال\n/pair CODE — اتصال امن به Hub\n/hub — وضعیت Hub\n/tasks — فهرست وظایف\n/task TYPE | DESCRIPTION — ثبت وظیفه از مسیر سیاست Hub\n/taskresult UUID — نتیجه وظیفه\nسایر فرمان‌های فعال EL_AI از طریق Bridge امن پردازش می‌شوند.", update.update_id);
     return;
   }
   if (command === "/id") {
-    await sendMessage(env, chatId, `شناسهٔ عددی تلگرام شما: ${userId}`, update.update_id);
+    await sendMessage(env, chatId, "شناسهٔ عددی تلگرام شما: " + userId, update.update_id);
     return;
   }
   if (command === "/pairinfo") {
@@ -343,15 +361,15 @@ async function handleTelegramMessage(env, update) {
       await sendMessage(env, chatId, "شناسهٔ کلاینت در Worker معتبر نیست؛ تنظیمات سرویس را بررسی کن.", update.update_id);
       return;
     }
-    await sendMessage(env, chatId, `شناسه تلگرام: ${userId}\nشناسه کلاینت HUB: ${clientId}\nسطح دسترسی پیشنهادی: status:read`, update.update_id);
+    await sendMessage(env, chatId, "شناسه تلگرام: " + userId + "\nشناسه کلاینت HUB: " + clientId + "\nسطح دسترسی پیشنهادی: status:read", update.update_id);
     return;
   }
   if (command === "/pair") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", update.update_id);
       return;
     }
-    if (args.length !== 1 || args[0].length < 32 || args[0].length > 128) {
+    if (args.length !== 1 || args[0].length < 32 || args[0].length > 128 || /\s/.test(args[0])) {
       await sendMessage(env, chatId, "فرمت صحیح: /pair کد_یک‌بارمصرف", update.update_id);
       return;
     }
@@ -359,61 +377,31 @@ async function handleTelegramMessage(env, update) {
     if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
-  if (command === "/status" || command === "/tasks") {
+  if (command === "/status" || command === "/hub" || command === "/tasks") {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
+      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است.", update.update_id);
       return;
     }
-    const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: command.slice(1) });
+    const normalized = command === "/tasks" ? "tasks" : "status";
+    const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: normalized });
     if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
-  if (command === "/task") {
+  if (BRIDGE_OWNER_COMMANDS.has(command)) {
     if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
+      await sendMessage(env, chatId, "اتصال EL_AI و HUB هنوز پیکربندی نشده است.", update.update_id);
       return;
     }
-    const input = args.join(" ");
-    const separator = input.indexOf("|");
-    if (separator < 1) {
-      await sendMessage(env, chatId, "فرمت صحیح: /task نوع.کار | شرح کار", update.update_id);
+    if (!validBridgeDispatchText(text)) {
+      await sendMessage(env, chatId, "ساختار فرمان معتبر نیست یا فرمان در Bridge مجاز نیست.", update.update_id);
       return;
     }
-    const taskType = input.slice(0, separator).trim();
-    const description = input.slice(separator + 1).trim();
-    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(taskType) || !description || description.length > 500) {
-      await sendMessage(env, chatId, "نوع کار باید ۱ تا ۸۰ نویسهٔ لاتین معتبر و شرح کار ۱ تا ۵۰۰ نویسه باشد.", update.update_id);
-      return;
-    }
-    const queued = await enqueueJob(env, update.update_id, chatId, userId, {
-      command: "task",
-      task_type: taskType,
-      description,
-      idempotency_key: "telegram-update-" + update.update_id,
-    });
+    const queued = await enqueueJob(env, update.update_id, chatId, userId, { command: "dispatch", text });
     if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
     return;
   }
-  if (command === "/taskresult") {
-    if (validateBridgeEnvironment(env)) {
-      await sendMessage(env, chatId, "اتصال HUB هنوز پیکربندی نشده است؛ فرمان‌های ابری ربات مستقل از این بخش فعال می‌مانند.", update.update_id);
-      return;
-    }
-    const taskId = args.length === 1 ? args[0] : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(taskId)) {
-      await sendMessage(env, chatId, "فرمت صحیح: /taskresult شناسه-کامل-کار", update.update_id);
-      return;
-    }
-    const queued = await enqueueJob(env, update.update_id, chatId, userId, {
-      command: "task_result",
-      task_id: taskId,
-    });
-    if (!queued) await sendMessage(env, chatId, "صف درخواست‌ها موقتاً پر است؛ کمی بعد دوباره تلاش کن.", update.update_id);
-    return;
-  }
-  await sendMessage(env, chatId, "این فرمان در نسخه فعلی پشتیبانی نمی‌شود. برای راهنما /help را بفرست.", update.update_id);
+  await sendMessage(env, chatId, "این فرمان در Bridge فعال نیست. برای راهنما /help را بفرست.", update.update_id);
 }
-
 async function bridgeSignatureValid(request, bodyBytes, env) {
   const timestamp = request.headers.get("X-Bridge-Timestamp") || "";
   const nonce = request.headers.get("X-Bridge-Nonce") || "";
