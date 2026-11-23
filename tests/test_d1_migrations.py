@@ -1,3 +1,4 @@
+# ruff: noqa: I001
 """SQLite compatibility tests for ordered Cloudflare D1 migrations."""
 
 import pathlib
