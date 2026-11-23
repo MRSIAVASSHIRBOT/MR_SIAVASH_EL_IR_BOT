@@ -341,7 +341,7 @@ async function claimUpdate(env, updateId) {
 async function completeUpdate(env, updateId, leaseToken) {
   const leaseHash = await sha256Hex(leaseToken);
   const result = await env.DB.prepare(
-    "UPDATE telegram_processed_updates SET state='done', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND lease_token_hash=? AND state IN ('processing','sending')",
+    "UPDATE telegram_processed_updates SET state='done', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND lease_token_hash=? AND state IN ('processing','sending') AND lease_until >= unixepoch() AND lease_until >= unixepoch()",
   ).bind(updateId, leaseHash).run();
   return !result?.meta || Number(result.meta.changes) === 1;
 }
@@ -351,7 +351,7 @@ async function releaseUpdate(env, updateId, leaseToken, attempts = 1) {
   const leaseHash = await sha256Hex(leaseToken);
   if (attempts >= MAX_DELIVERY_ATTEMPTS) {
     await env.DB.prepare(
-      "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='processing' AND lease_token_hash=?",
+      "UPDATE telegram_processed_updates SET state='failed', lease_until=0, lease_token_hash=NULL, processed_at=unixepoch() WHERE update_id=? AND state='processing' AND lease_until >= unixepoch() AND lease_token_hash=?",
     ).bind(updateId, leaseHash).run();
     return;
   }
@@ -681,7 +681,7 @@ export default {
         if (claimState === "claimed" && error instanceof TelegramDeliveryError && error.outcome === "ambiguous") {
           try {
             await env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_token_hash=?",
+              "UPDATE telegram_processed_updates SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_until >= unixepoch() AND lease_token_hash=?",
             ).bind(update.update_id, leaseHash).run();
             return json({ ok: true, delivery_unknown: true });
           } catch { /* leave sending leased; expiry quarantines it */ }
