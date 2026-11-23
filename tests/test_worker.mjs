@@ -22,6 +22,7 @@ function updateOnlyDb() {
   return {
     prepare(sql) {
       return {
+        first: async () => sql.includes("SELECT 1 AS ok") ? { ok: 1 } : null,
         bind(...values) {
           return {
             first: async () => {
