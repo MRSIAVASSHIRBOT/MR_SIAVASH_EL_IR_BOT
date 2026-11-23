@@ -24,7 +24,3 @@
   }
 }
 
-# Development-only template. Never replace the production configuration with this file.
-# The all-zero D1 id is a local placeholder; create a separate dev database before --remote.
-# Put TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, WEBHOOK_SETUP_SECRET,
-# BRIDGE_SHARED_SECRET, and QUEUE_ENCRYPTION_KEY in Wrangler secrets, never in vars.
