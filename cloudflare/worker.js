@@ -444,20 +444,26 @@ async function bridgeSignatureValid(request, bodyBytes, env) {
 async function bridgePull(env) {
   const leaseToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const leaseHash = await sha256Hex(leaseToken);
-  // A worker may have stopped after Telegram accepted a reply but before D1
-  // recorded it. Never automatically replay an expired 'sending' job.
+  // Never replay a job whose Telegram send started and then lost its final acknowledgement.
   await env.DB.prepare(
-    "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()",
+    "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, last_error='expired_sending_lease', updated_at=unixepoch() WHERE state='sending' AND lease_until < unixepoch()",
   ).bind().run();
+  await env.DB.prepare(
+    "UPDATE telegram_jobs SET state='expired', lease_until=0, lease_token_hash=NULL, last_error='job_ttl_elapsed', updated_at=unixepoch() WHERE state IN ('pending','leased') AND expires_at <= unixepoch() AND lease_until < unixepoch()",
+  ).bind().run();
+  await env.DB.prepare(
+    "UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error='retry_limit_reached', updated_at=unixepoch() WHERE state IN ('pending','leased') AND attempts >= ? AND available_at <= unixepoch() AND lease_until < unixepoch()",
+  ).bind(MAX_DELIVERY_ATTEMPTS).run();
   const job = await env.DB.prepare(
-    "UPDATE telegram_jobs SET state='leased', lease_until=unixepoch()+60, lease_token_hash=?, attempts=attempts+1, updated_at=unixepoch() WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE state='pending' OR (state='leased' AND lease_until < unixepoch()) ORDER BY created_at LIMIT 1) RETURNING job_id, chat_id, telegram_user_id, payload_ciphertext, attempts",
-  ).bind(leaseHash).first();
+    "UPDATE telegram_jobs SET state='leased', lease_until=unixepoch()+60, lease_token_hash=?, attempts=attempts+1, updated_at=unixepoch() WHERE job_id=(SELECT job_id FROM telegram_jobs WHERE expires_at > unixepoch() AND attempts < ? AND available_at <= unixepoch() AND ((state='pending' AND lease_until <= unixepoch()) OR (state='leased' AND lease_until < unixepoch())) ORDER BY created_at LIMIT 1) RETURNING job_id, update_id, chat_id, telegram_user_id, payload_ciphertext, attempts",
+  ).bind(leaseHash, MAX_DELIVERY_ATTEMPTS).first();
   if (!job) return { job: null };
   try {
     const payload = await decryptPayload(job.payload_ciphertext, env);
     return {
       job: {
         job_id: job.job_id,
+        update_id: Number(job.update_id),
         chat_id: Number(job.chat_id),
         telegram_user_id: Number(job.telegram_user_id),
         payload,
@@ -467,8 +473,8 @@ async function bridgePull(env) {
     };
   } catch {
     await env.DB.prepare(
-      "UPDATE telegram_jobs SET state='pending', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=?",
-    ).bind(job.job_id).run();
+      "UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error='payload_decryption_failed', updated_at=unixepoch() WHERE job_id=? AND state='leased' AND lease_token_hash=?",
+    ).bind(job.job_id, leaseHash).run();
     throw new Error("queued payload could not be decrypted");
   }
 }
@@ -476,33 +482,50 @@ async function bridgePull(env) {
 async function bridgeComplete(env, payload) {
   const jobId = typeof payload.job_id === "string" ? payload.job_id : "";
   const leaseToken = typeof payload.lease_token === "string" ? payload.lease_token : "";
-  const reply = typeof payload.reply === "string" ? payload.reply.slice(0, 4000) : "";
-  if (!jobId || leaseToken.length < 32 || !reply) return json({ error: "invalid_completion" }, 400);
+  const reply = typeof payload.reply === "string" ? payload.reply : "";
+  let replyUnits = 0;
+  try { replyUnits = new TextEncoder().encode(reply).length; } catch { /* validated below */ }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId) || leaseToken.length !== 64 || !/^[a-f0-9]{64}$/i.test(leaseToken) || !reply.trim() || replyUnits > 16000) {
+    return json({ error: "invalid_completion" }, 400);
+  }
   const leaseHash = await sha256Hex(leaseToken);
   const claimed = await env.DB.prepare(
-    "UPDATE telegram_jobs SET state='sending', updated_at=unixepoch() WHERE job_id=? AND state='leased' AND lease_token_hash=? AND lease_until >= unixepoch() RETURNING chat_id",
+    "UPDATE telegram_jobs SET state='sending', lease_until=unixepoch()+30, updated_at=unixepoch() WHERE job_id=? AND state='leased' AND lease_token_hash=? AND lease_until >= unixepoch() RETURNING chat_id, update_id, attempts",
   ).bind(jobId, leaseHash).first();
   if (!claimed) return json({ error: "lease_not_valid" }, 409);
   try {
-    await sendMessage(env, Number(claimed.chat_id), reply);
+    await sendMessage(env, Number(claimed.chat_id), reply, {
+      updateId: Number(claimed.update_id),
+      jobId,
+      channel: "bridge",
+    });
   } catch (error) {
     const outcome = error instanceof TelegramDeliveryError ? error.outcome : "ambiguous";
+    const attempts = Number(claimed.attempts || 1);
+    if (outcome === "rejected" && error.telegramErrorCode === 429 && attempts < MAX_DELIVERY_ATTEMPTS) {
+      const delay = retryDelaySeconds(attempts, error.retryAfterSeconds);
+      await env.DB.prepare(
+        "UPDATE telegram_jobs SET state='pending', available_at=unixepoch()+?, lease_until=0, lease_token_hash=NULL, last_error='telegram_rate_limited', updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      ).bind(delay, jobId, leaseHash).run();
+      return json({ error: "telegram_rate_limited", retry_after: delay }, 503, { "retry-after": String(delay) });
+    }
     if (outcome === "rejected") {
       await env.DB.prepare(
-        "UPDATE telegram_jobs SET state='pending', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
-      ).bind(jobId, leaseHash).run();
-      return json({ error: "telegram_delivery_rejected" }, 503);
+        "UPDATE telegram_jobs SET state='failed', lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      ).bind("telegram_rejected_" + String(error.telegramErrorCode || error.httpStatus || "unknown"), jobId, leaseHash).run();
+      return json({ error: "telegram_delivery_rejected", retryable: false }, 422);
     }
     await env.DB.prepare(
-      "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+      "UPDATE telegram_jobs SET state='delivery_unknown', lease_until=0, lease_token_hash=NULL, last_error='delivery_outcome_unknown', updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
     ).bind(jobId, leaseHash).run();
     return json({ error: "telegram_delivery_unknown" }, 503);
   }
   await env.DB.prepare(
-    "UPDATE telegram_jobs SET state='done', lease_until=0, lease_token_hash=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
+    "UPDATE telegram_jobs SET state='done', lease_until=0, lease_token_hash=NULL, last_error=NULL, updated_at=unixepoch() WHERE job_id=? AND state='sending' AND lease_token_hash=?",
   ).bind(jobId, leaseHash).run();
   return json({ ok: true });
 }
+
 
 export default {
   async fetch(request, env) {
