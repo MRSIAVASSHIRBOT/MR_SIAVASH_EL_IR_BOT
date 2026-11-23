@@ -331,8 +331,22 @@ const BRIDGE_OWNER_COMMANDS = new Set([
 function validBridgeDispatchText(text) {
   if (typeof text !== "string" || !text || text.length > 4096 || text !== text.trim()) return false;
   if (/[\u0000-\u001f\u007f]/.test(text)) return false;
-  const command = text.split(/\s+/, 1)[0].split("@", 1)[0].toLowerCase();
-  return BRIDGE_OWNER_COMMANDS.has(command);
+  const tokens = text.split(/\s+/);
+  const command = tokens[0].split("@", 1)[0].toLowerCase();
+  if (!BRIDGE_OWNER_COMMANDS.has(command)) return false;
+  // Preserve the legacy Worker-side validation for the two high-impact task inputs.
+  if (command === "/task") {
+    const input = text.slice(tokens[0].length).trim();
+    const separator = input.indexOf("|");
+    if (separator < 1) return false;
+    const taskType = input.slice(0, separator).trim();
+    const description = input.slice(separator + 1).trim();
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(taskType) || !description || description.length > 500) return false;
+  }
+  if (command === "/taskresult") {
+    if (tokens.length !== 2 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tokens[1])) return false;
+  }
+  return true;
 }
 
 async function handleTelegramMessage(env, update) {
