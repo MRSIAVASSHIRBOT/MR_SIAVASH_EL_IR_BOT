@@ -1549,12 +1549,14 @@ test("delivery quarantine resolutions use one atomic audit batch and never reque
 test("delivery quarantine resolution rejects stale records and unreviewable input", async () => {
   const secret = "this-is-a-long-dedicated-delivery-review-secret";
   let calls = 0;
+  let lastBatch = [];
   const db = {
     prepare(sql) {
       return { bind(...values) { return { sql, values }; } };
     },
-    async batch() {
+    async batch(statements) {
       calls += 1;
+      lastBatch = statements;
       return [{ meta: { changes: 0 } }, { meta: { changes: 0 } }];
     },
   };
@@ -1562,6 +1564,14 @@ test("delivery quarantine resolution rejects stale records and unreviewable inpu
     authorization: `Bearer ${secret}`,
     "content-type": "application/json",
   };
+  const wrongMethod = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown/resolve", {
+      method: "GET", headers,
+    }),
+    { DELIVERY_REVIEW_SECRET: secret, DB: db },
+  );
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(calls, 0, "wrong method must not access D1");
   const base = {
     resource_type: "job",
     resource_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -1575,6 +1585,16 @@ test("delivery quarantine resolution rejects stale records and unreviewable inpu
     { DELIVERY_REVIEW_SECRET: secret, DB: db },
   );
   assert.equal(stale.status, 409);
+  assert.equal(calls, 1);
+  assert.match(lastBatch[1].sql, /NOT EXISTS/);
+
+  const wrongListMethod = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown", {
+      method: "POST", headers, body: JSON.stringify(base),
+    }),
+    { DELIVERY_REVIEW_SECRET: secret, DB: db },
+  );
+  assert.equal(wrongListMethod.status, 405);
   assert.equal(calls, 1);
 
   const invalid = await worker.fetch(
