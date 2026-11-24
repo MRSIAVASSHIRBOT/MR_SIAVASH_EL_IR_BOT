@@ -706,8 +706,9 @@ export default {
       if (typeof env.DB.batch !== "function") {
         return json({ error: "atomic_review_unavailable" }, 503);
       }
-      const parsed = await readBoundedJson(request, 4096);
+      const parsed = await readBoundedJson(request);
       if (!parsed.ok) return json({ error: "invalid_payload" }, parsed.status);
+      if (parsed.bytes > 4096) return json({ error: "payload_too_large" }, 413);
       const payload = parsed.value;
       const resourceType = payload?.resource_type;
       const resourceId = typeof payload?.resource_id === "string" ? payload.resource_id : "";
