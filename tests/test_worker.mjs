@@ -363,6 +363,71 @@ function jobQueueDb(captured) {
   };
 }
 
+test("Telegram media updates are acknowledged without downloading, enqueueing, or forwarding file identifiers", async () => {
+  const capturedJobs = [];
+  const sentMessages = [];
+  const previousFetch = globalThis.fetch;
+  const mediaCases = [
+    ["photo", [{ file_id: "private-file-id-photo" }]],
+    ["video", { file_id: "private-file-id-video" }],
+    ["document", { file_id: "private-file-id-document" }],
+    ["audio", { file_id: "private-file-id-audio" }],
+    ["voice", { file_id: "private-file-id-voice" }],
+    ["animation", { file_id: "private-file-id-animation" }],
+    ["video_note", { file_id: "private-file-id-video-note" }],
+    ["sticker", { file_id: "private-file-id-sticker" }],
+  ];
+
+  globalThis.fetch = async (url, options) => {
+    sentMessages.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 700 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const env = { ...bridgeEnv, DB: jobQueueDb(capturedJobs) };
+    for (const [index, [field, value]] of mediaCases.entries()) {
+      const response = await worker.fetch(new Request("https://worker.example/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+        },
+        body: JSON.stringify({
+          update_id: 80000 + index,
+          message: {
+            from: { id: 123456789 },
+            chat: { id: 123456789, type: "private" },
+            [field]: value,
+            caption: "/task analysis.summarize | do not dispatch media captions",
+          },
+        }),
+      }), env);
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true });
+    }
+
+    assert.equal(capturedJobs.length, 0, "media must not enter the EL_AI bridge queue");
+    assert.equal(sentMessages.length, mediaCases.length);
+    for (const sent of sentMessages) {
+      assert.match(sent.body.text, /پردازش.*هنوز فعال نیست/);
+      assert.match(sent.body.text, /دانلود یا به EL_AI\/Hub منتقل نشد/);
+    }
+    const serializedOutput = JSON.stringify({ capturedJobs, sentMessages });
+    for (const [, value] of mediaCases) {
+      const fileIds = Array.isArray(value) ? value.map((item) => item.file_id) : [value.file_id];
+      for (const fileId of fileIds) {
+        assert.equal(serializedOutput.includes(fileId), false);
+      }
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("/task queues an encrypted policy-gated Hub request with a stable idempotency key", async () => {
   const captured = [];
   const env = { ...bridgeEnv, DB: jobQueueDb(captured) };
