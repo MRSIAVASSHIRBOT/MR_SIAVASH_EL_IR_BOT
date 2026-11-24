@@ -1041,8 +1041,10 @@ test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegr
     assert.equal(replay.status, 401, "HMAC nonce cannot be replayed");
 
     const completePath = "/bridge/complete";
+    const acceptedReply = "😀".repeat(1950);
+    assert.equal(new TextEncoder().encode(acceptedReply).length / 2, 3900);
     const completeBody = JSON.stringify({
-      job_id: result.job.job_id, lease_token: result.job.lease_token, reply: "Task accepted by EL_AI and Hub",
+      job_id: result.job.job_id, lease_token: result.job.lease_token, reply: acceptedReply,
     });
     const completeSigned = await signBridgeRequest(completePath, completeBody, "integration-complete-nonce-0001");
     const completed = await worker.fetch(new Request("https://worker.example" + completePath, completeSigned), env);
@@ -1051,6 +1053,22 @@ test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegr
     assert.equal(queuedJobState, "done");
     assert.equal(telegramSendCount, 1);
     assert.equal([...attempts.values()].filter((attempt) => attempt.outcome === "delivered").length, 1);
+
+    const oversizedReply = "😀".repeat(1951);
+    assert.equal(new TextEncoder().encode(oversizedReply).length / 2, 3902);
+    const oversizedBody = JSON.stringify({
+      job_id: result.job.job_id, lease_token: result.job.lease_token, reply: oversizedReply,
+    });
+    const oversizedSigned = await signBridgeRequest(
+      completePath, oversizedBody, "integration-complete-nonce-0002",
+    );
+    const oversized = await worker.fetch(
+      new Request("https://worker.example" + completePath, oversizedSigned), env,
+    );
+    assert.equal(oversized.status, 400);
+    assert.deepEqual(await oversized.json(), { error: "invalid_completion" });
+    assert.equal(queuedJobState, "done", "an oversized completion must not alter the completed job");
+    assert.equal(telegramSendCount, 1, "an invalid completion must not send a second Telegram reply");
 
     const duplicate = await worker.fetch(updateRequest(), env);
     assert.equal(duplicate.status, 200);
