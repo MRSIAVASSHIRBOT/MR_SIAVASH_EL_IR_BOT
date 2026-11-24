@@ -406,12 +406,46 @@ function validBridgeDispatchText(text) {
   return true;
 }
 
+const TELEGRAM_MEDIA_FIELDS = Object.freeze([
+  "photo",
+  "video",
+  "animation",
+  "document",
+  "audio",
+  "voice",
+  "video_note",
+  "sticker",
+]);
+
+/**
+ * Detect Telegram media without reading file identifiers, captions, or payload metadata.
+ * Media is deliberately not downloaded or forwarded until a bounded storage contract exists.
+ */
+function hasTelegramMedia(message) {
+  return TELEGRAM_MEDIA_FIELDS.some((field) => (
+    Object.prototype.hasOwnProperty.call(message, field)
+    && message[field] !== null
+    && message[field] !== undefined
+  ));
+}
+
 async function handleTelegramMessage(env, update, leaseToken) {
   const message = update.message;
   if (!message || typeof message !== "object") return;
   const userId = Number(message.from?.id);
   const chatId = Number(message.chat?.id);
   if (message.chat?.type !== "private" || userId !== Number(env.ALLOWED_TELEGRAM_USER_ID) || !Number.isSafeInteger(chatId)) return;
+
+  if (hasTelegramMedia(message)) {
+    await sendMessage(
+      env,
+      chatId,
+      "پیام رسانه‌ای دریافت شد، اما پردازش تصویر، ویدئو و فایل هنوز فعال نیست. برای حفظ امنیت، فایل یا شناسهٔ آن دانلود یا به EL_AI/Hub منتقل نشد. لطفاً فعلاً پیام متنی ارسال کن.",
+      { updateId: update.update_id, leaseToken, channel: "webhook" },
+    );
+    return;
+  }
+
   const text = typeof message.text === "string" ? message.text.trim() : "";
   const { command, args } = parseTelegramCommand(text);
   if (command === "/start") {
