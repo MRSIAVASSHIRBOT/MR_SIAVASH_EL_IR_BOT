@@ -118,7 +118,8 @@ class BridgeMetricsTests(unittest.TestCase):
         with patch("bridge.LOGGER.info") as info:
             bridge._log_metrics(force=True)
 
-        message, kwargs = info.call_args
+        args, kwargs = info.call_args
+        message = args[0]
         self.assertIn("bridge_metrics", message)
         self.assertEqual(
             kwargs["extra"],
@@ -132,7 +133,7 @@ class BridgeMetricsTests(unittest.TestCase):
                 "shutdowns": 0,
             },
         )
-        rendered = message % kwargs["args"] if kwargs.get("args") else message
+        rendered = message % args[1:]
         self.assertNotIn("private-job-id", rendered)
         self.assertNotIn("private message", rendered)
         self.assertNotIn("123456789", rendered)
