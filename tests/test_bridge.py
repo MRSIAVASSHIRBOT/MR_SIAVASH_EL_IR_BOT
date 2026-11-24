@@ -89,6 +89,51 @@ class OwnerBoundaryTests(unittest.TestCase):
         self.assertIn("عدم تطابق", reply)
 
 
+class BridgeCompletionReplyTests(unittest.TestCase):
+    def _bridge(self, calls):
+        bridge = LocalBridge.__new__(LocalBridge)
+        bridge._signed_worker_post = lambda path, payload: calls.append((path, payload))
+        return bridge
+
+    def test_completion_caps_reply_at_worker_utf16_limit_without_splitting_emoji(self):
+        calls = []
+        bridge = self._bridge(calls)
+        job = {"job_id": "job-1", "lease_token": "a" * 64}
+
+        bridge.complete(job, "😀" * 2000 + "tail")
+
+        self.assertEqual(len(calls), 1)
+        path, payload = calls[0]
+        self.assertEqual(path, "/bridge/complete")
+        self.assertEqual(payload["job_id"], "job-1")
+        self.assertEqual(payload["lease_token"], "a" * 64)
+        self.assertEqual(payload["reply"], "😀" * 1950)
+        self.assertEqual(len(payload["reply"].encode("utf-16-le")) // 2, 3900)
+
+    def test_completion_keeps_boundary_codepoint_whole(self):
+        calls = []
+        bridge = self._bridge(calls)
+
+        bridge.complete(
+            {"job_id": "job-2", "lease_token": "b" * 64},
+            "x" * 3899 + "😀",
+        )
+
+        self.assertEqual(calls[0][1]["reply"], "x" * 3899)
+        self.assertEqual(len(calls[0][1]["reply"].encode("utf-16-le")) // 2, 3899)
+
+    def test_completion_rejects_empty_or_invalid_unicode_without_network_call(self):
+        for reply in ("   ", "\ud800"):
+            calls = []
+            bridge = self._bridge(calls)
+            with self.subTest(reply=repr(reply)), self.assertRaises(BridgeError):
+                bridge.complete(
+                    {"job_id": "job-3", "lease_token": "c" * 64},
+                    reply,
+                )
+            self.assertEqual(calls, [])
+
+
 class CredentialStoreTests(unittest.TestCase):
     def test_hub_credentials_are_written_to_keyring_and_read_back(self):
         keyring = FakeKeyring()
