@@ -657,7 +657,9 @@ export default {
 
 
     if (url.pathname === "/admin/delivery-unknown" || url.pathname === "/admin/delivery-unknown/resolve") {
-      if (request.method !== "GET" && request.method !== "POST") {
+      const listRequest = url.pathname === "/admin/delivery-unknown" && request.method === "GET";
+      const resolveRequest = url.pathname === "/admin/delivery-unknown/resolve" && request.method === "POST";
+      if (!listRequest && !resolveRequest) {
         return json({ error: "method_not_allowed" }, 405);
       }
       const reviewSecret = typeof env.DELIVERY_REVIEW_SECRET === "string"
@@ -673,7 +675,7 @@ export default {
       if (!env.DB || typeof env.DB.prepare !== "function") {
         return json({ error: "service_not_configured" }, 503);
       }
-      if (request.method === "GET") {
+      if (listRequest) {
         const parsedLimit = Number(url.searchParams.get("limit") || "20");
         const limit = Number.isSafeInteger(parsedLimit) ? Math.max(1, Math.min(parsedLimit, 50)) : 20;
         try {
@@ -739,7 +741,7 @@ export default {
               "UPDATE telegram_jobs SET state=?, lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=? WHERE job_id=? AND state='delivery_unknown'",
             ).bind(nextState, marker, reviewedAt, resourceId),
             env.DB.prepare(
-              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'job', job_id, ?, ?, ?, ? FROM telegram_jobs WHERE job_id=? AND state=? AND last_error=?",
+              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'job', job_id, ?, ?, ?, ? FROM telegram_jobs WHERE job_id=? AND state=? AND last_error=? AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='job' AND resource_id=telegram_jobs.job_id)",
             ).bind(reviewId, decision, reasonCode, reviewerFingerprint, reviewedAt, resourceId, nextState, marker),
           ];
         } else {
@@ -748,7 +750,7 @@ export default {
               "UPDATE telegram_processed_updates SET state=?, lease_until=0, lease_token_hash=NULL, processed_at=? WHERE update_id=? AND state='delivery_unknown'",
             ).bind(nextState, reviewedAt, Number(resourceId)),
             env.DB.prepare(
-              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'update', CAST(update_id AS TEXT), ?, ?, ?, ? FROM telegram_processed_updates WHERE update_id=? AND state=? AND processed_at=?",
+              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'update', CAST(update_id AS TEXT), ?, ?, ?, ? FROM telegram_processed_updates WHERE update_id=? AND state=? AND processed_at=? AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='update' AND resource_id=CAST(telegram_processed_updates.update_id AS TEXT))",
             ).bind(reviewId, decision, reasonCode, reviewerFingerprint, reviewedAt, Number(resourceId), nextState, reviewedAt),
           ];
         }
