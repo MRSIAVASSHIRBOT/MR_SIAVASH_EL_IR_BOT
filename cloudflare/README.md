@@ -144,7 +144,7 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 - Worker structured log eventهایی مانند `telegram_update_failed` و `bridge_request_failed` را می‌نویسد؛ متن پیام، pairing code، token و payload در log قرار نمی‌گیرد.
 - D1 جدول `telegram_delivery_attempts` مرجع audit ارسال است. state فعلی صف از `telegram_processed_updates` و `telegram_jobs` قابل مشاهده است.
 - Wrangler sample، Workers Observability را برای logs/traces فعال می‌کند. در داشبورد Cloudflare نرخ 4xx/5xx، CPU، invocation، D1 errors و Cron failures را پایش کن.
-- EL_AI Bridge Consumer نیز metrics تجمیعی process-local برای poll، completion، handler/transport failure و shutdown را log می‌کند؛ شناسهٔ مالک و محتوای Job را وارد metrics نمی‌کند.
+- مصرف‌کنندهٔ محلی Bridge هر ۶۰ ثانیه metrics تجمیعی process-local با شمارنده‌های `poll_attempts`، `idle_polls`، `jobs_completed`، `handler_failures`، `transport_failures` و `shutdowns` را log می‌کند. این شمارنده‌ها با restart صفر می‌شوند و برای billing یا حسابداری durable نیستند؛ هیچ owner/chat/job ID، متن پیام، payload، پاسخ Hub یا credential وارد metric نمی‌شود.
 - `GET /health` یا `/ready` به‌تنهایی وجود webhook فعال، Hub pairing، مجوزهای task، OS Keyring یا round-trip واقعی را اثبات نمی‌کند.
 
 ## Worker Lifecycle و Recovery
