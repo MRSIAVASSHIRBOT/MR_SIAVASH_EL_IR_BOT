@@ -1414,3 +1414,174 @@ test("expired webhook update leases fence stale workers before Telegram delivery
     globalThis.fetch = previousFetch;
   }
 });
+
+
+test("delivery quarantine listing requires its dedicated secret before any D1 access", async () => {
+  let dbCalls = 0;
+  const response = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown", {
+      headers: { authorization: "Bearer wrong-secret" },
+    }),
+    {
+      DELIVERY_REVIEW_SECRET: "this-is-a-long-dedicated-delivery-review-secret",
+      DB: { prepare() { dbCalls += 1; throw new Error("D1 must not be accessed"); } },
+    },
+  );
+
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "unauthorized" });
+  assert.equal(dbCalls, 0);
+});
+
+test("delivery quarantine listing exposes bounded metadata only", async () => {
+  const secret = "this-is-a-long-dedicated-delivery-review-secret";
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            all: async () => {
+              assert.deepEqual(values, [10]);
+              if (sql.includes("FROM telegram_jobs WHERE state='delivery_unknown'")) {
+                return { results: [{
+                  resource_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  queue_attempts: 2,
+                  last_error: "delivery_outcome_unknown",
+                  detected_at: 100,
+                  delivery_attempt_count: 2,
+                  last_attempt_at: 99,
+                }] };
+              }
+              if (sql.includes("FROM telegram_processed_updates WHERE state='delivery_unknown'")) {
+                return { results: [{
+                  resource_id: "7654321",
+                  queue_attempts: 1,
+                  last_error: null,
+                  detected_at: 101,
+                  delivery_attempt_count: 1,
+                  last_attempt_at: 101,
+                }] };
+              }
+              throw new Error("Unexpected delivery review query");
+            },
+            first: async () => ({ unknown_jobs: 1, unknown_updates: 1 }),
+          };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown?limit=10", {
+      headers: { authorization: `Bearer ${secret}` },
+    }),
+    { DELIVERY_REVIEW_SECRET: secret, DB: db },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.total_unknown, 2);
+  assert.equal(result.automatic_replay, false);
+  assert.deepEqual(result.items.map((item) => item.resource_type), ["job", "update"]);
+  const serialized = JSON.stringify(result);
+  for (const forbidden of ["chat_id", "telegram_user_id", "payload_ciphertext", "message_text", "credentials"]) {
+    assert.equal(serialized.includes(forbidden), false, `listing must not expose ${forbidden}`);
+  }
+});
+
+test("delivery quarantine resolutions use one atomic audit batch and never requeue", async () => {
+  const secret = "this-is-a-long-dedicated-delivery-review-secret";
+  const batches = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return { sql, values };
+        },
+      };
+    },
+    async batch(statements) {
+      batches.push(statements);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    },
+  };
+  const cases = [
+    {
+      resource_type: "job",
+      resource_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      decision: "confirmed_delivered",
+      expected_state: "done",
+    },
+    {
+      resource_type: "update",
+      resource_id: "7654321",
+      decision: "confirmed_not_delivered",
+      expected_state: "failed",
+    },
+  ];
+
+  for (const item of cases) {
+    const response = await worker.fetch(
+      new Request("https://worker.example/admin/delivery-unknown/resolve", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${secret}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...item, reason_code: "telegram_chat_history_checked" }),
+      }),
+      { DELIVERY_REVIEW_SECRET: secret, DB: db },
+    );
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.state, item.expected_state);
+    assert.equal(result.automatic_replay, false);
+    assert.equal(result.decision, item.decision);
+
+    const batch = batches.at(-1);
+    assert.equal(batch.length, 2, "state transition and audit insert must use one D1.batch");
+    assert.match(batch[0].sql, /state='delivery_unknown'/);
+    assert.match(batch[1].sql, /INSERT INTO telegram_delivery_reviews/);
+    assert.ok(!batch.some((statement) => /SET state='retry'|SET state='pending'/.test(statement.sql)));
+    assert.ok(!batch.some((statement) => statement.values?.includes(secret)));
+  }
+});
+
+test("delivery quarantine resolution rejects stale records and unreviewable input", async () => {
+  const secret = "this-is-a-long-dedicated-delivery-review-secret";
+  let calls = 0;
+  const db = {
+    prepare(sql) {
+      return { bind(...values) { return { sql, values }; } };
+    },
+    async batch() {
+      calls += 1;
+      return [{ meta: { changes: 0 } }, { meta: { changes: 0 } }];
+    },
+  };
+  const headers = {
+    authorization: `Bearer ${secret}`,
+    "content-type": "application/json",
+  };
+  const base = {
+    resource_type: "job",
+    resource_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    decision: "confirmed_not_delivered",
+    reason_code: "telegram_chat_history_checked",
+  };
+  const stale = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown/resolve", {
+      method: "POST", headers, body: JSON.stringify(base),
+    }),
+    { DELIVERY_REVIEW_SECRET: secret, DB: db },
+  );
+  assert.equal(stale.status, 409);
+  assert.equal(calls, 1);
+
+  const invalid = await worker.fetch(
+    new Request("https://worker.example/admin/delivery-unknown/resolve", {
+      method: "POST", headers, body: JSON.stringify({ ...base, replay: true }),
+    }),
+    { DELIVERY_REVIEW_SECRET: secret, DB: db },
+  );
+  assert.equal(invalid.status, 400);
+  assert.equal(calls, 1);
+});
