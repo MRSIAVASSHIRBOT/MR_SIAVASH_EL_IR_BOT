@@ -1438,6 +1438,7 @@ test("delivery quarantine listing exposes bounded metadata only", async () => {
   const db = {
     prepare(sql) {
       return {
+        first: async () => ({ unknown_jobs: 1, unknown_updates: 1 }),
         bind(...values) {
           return {
             all: async () => {
