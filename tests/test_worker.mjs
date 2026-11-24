@@ -1526,7 +1526,7 @@ test("delivery quarantine resolutions use one atomic audit batch and never reque
           authorization: `Bearer ${secret}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ...item, reason_code: "telegram_chat_history_checked" }),
+        body: JSON.stringify({ resource_type: item.resource_type, resource_id: item.resource_id, decision: item.decision, reason_code: "telegram_chat_history_checked" }),
       }),
       { DELIVERY_REVIEW_SECRET: secret, DB: db },
     );
