@@ -203,6 +203,28 @@ class BridgeConfig:
         )
 
 
+@dataclass
+class BridgeMetrics:
+    """Process-local aggregate counters; never stores job or owner identifiers."""
+
+    poll_attempts: int = 0
+    idle_polls: int = 0
+    jobs_completed: int = 0
+    handler_failures: int = 0
+    transport_failures: int = 0
+    shutdowns: int = 0
+
+    def snapshot(self) -> dict[str, int]:
+        return {
+            "poll_attempts": self.poll_attempts,
+            "idle_polls": self.idle_polls,
+            "jobs_completed": self.jobs_completed,
+            "handler_failures": self.handler_failures,
+            "transport_failures": self.transport_failures,
+            "shutdowns": self.shutdowns,
+        }
+
+
 def _log_hub_request(request_id: str | None, method: str, route_template: str | None,
                      status_code: int | None, outcome: str) -> None:
     if request_id is not None and route_template is not None:
@@ -267,6 +289,38 @@ class LocalBridge:
     def __init__(self, config: BridgeConfig, keyring_module=None) -> None:
         self.config = config
         self.keyring = keyring_module or _keyring_module()
+        self.metrics = BridgeMetrics()
+        self._metrics_last_log = time.monotonic()
+
+    def _metric_counters(self) -> BridgeMetrics:
+        metrics = getattr(self, "metrics", None)
+        if not isinstance(metrics, BridgeMetrics):
+            metrics = BridgeMetrics()
+            self.metrics = metrics
+        return metrics
+
+    def metrics_snapshot(self) -> dict[str, int]:
+        """Return aggregate counters only; no owner, chat, job, payload or credential data."""
+        return self._metric_counters().snapshot()
+
+    def _log_metrics(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        last = getattr(self, "_metrics_last_log", now)
+        if not force and now - last < 60:
+            return
+        snapshot = self.metrics_snapshot()
+        LOGGER.info(
+            "bridge_metrics poll_attempts=%d idle_polls=%d jobs_completed=%d "
+            "handler_failures=%d transport_failures=%d shutdowns=%d",
+            snapshot["poll_attempts"],
+            snapshot["idle_polls"],
+            snapshot["jobs_completed"],
+            snapshot["handler_failures"],
+            snapshot["transport_failures"],
+            snapshot["shutdowns"],
+            extra={"event": "bridge_metrics", **snapshot},
+        )
+        self._metrics_last_log = now
 
     def _credential_account(self) -> str:
         return f"hub-client:{self.config.client_id}:{self.config.telegram_owner_id}"
@@ -531,6 +585,7 @@ class LocalBridge:
                 return f"نتیجه کار {task_id}:\n{rendered}"
             return "این فرمان در Bridge تعریف نشده است."
         except BridgeError as exc:
+            self._metric_counters().handler_failures += 1
             return str(exc)
 
     def complete(self, job: dict[str, Any], reply: str) -> None:
@@ -545,11 +600,32 @@ class LocalBridge:
         )
 
     def run_once(self) -> bool:
-        job = self.pull_one()
+        metrics = self._metric_counters()
+        metrics.poll_attempts += 1
+        try:
+            job = self.pull_one()
+        except Exception:
+            metrics.transport_failures += 1
+            self._log_metrics()
+            raise
         if not job:
+            metrics.idle_polls += 1
+            self._log_metrics()
             return False
-        reply = self.process_job(job)
-        self.complete(job, reply)
+        try:
+            reply = self.process_job(job)
+        except Exception:
+            metrics.handler_failures += 1
+            self._log_metrics()
+            raise
+        try:
+            self.complete(job, reply)
+        except Exception:
+            metrics.transport_failures += 1
+            self._log_metrics()
+            raise
+        metrics.jobs_completed += 1
+        self._log_metrics()
         return True
 
     def run(self) -> None:
@@ -562,14 +638,18 @@ class LocalBridge:
                 if not processed:
                     time.sleep(2)
             except KeyboardInterrupt:
+                self._metric_counters().shutdowns += 1
+                self._log_metrics(force=True)
                 LOGGER.info("Shutdown requested.")
                 return
             except BridgeError as exc:
                 LOGGER.warning("Bridge cycle unavailable: %s", exc)
+                self._log_metrics()
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 30)
             except Exception:
                 LOGGER.exception("Unexpected bridge failure; retrying safely.")
+                self._log_metrics()
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 30)
 

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from bridge import (
     BridgeError,
+    BridgeMetrics,
     HubHTTPError,
     LocalBridge,
     request_json,
@@ -24,6 +25,118 @@ class FakeKeyring:
 
     def set_password(self, service, username, value):
         self.values[(service, username)] = value
+
+
+class BridgeMetricsTests(unittest.TestCase):
+    def _bridge(self):
+        bridge = LocalBridge.__new__(LocalBridge)
+        bridge.metrics = BridgeMetrics()
+        return bridge
+
+    def test_idle_poll_updates_only_aggregate_counters(self):
+        bridge = self._bridge()
+        bridge.pull_one = lambda: None
+
+        self.assertFalse(bridge.run_once())
+
+        self.assertEqual(
+            bridge.metrics_snapshot(),
+            {
+                "poll_attempts": 1,
+                "idle_polls": 1,
+                "jobs_completed": 0,
+                "handler_failures": 0,
+                "transport_failures": 0,
+                "shutdowns": 0,
+            },
+        )
+
+    def test_successful_job_counts_completion_without_retaining_job_data(self):
+        bridge = self._bridge()
+        bridge.pull_one = lambda: {
+            "job_id": "private-job-id",
+            "telegram_user_id": 123456789,
+            "payload": {"message": "private message"},
+        }
+        bridge.process_job = lambda _job: "private reply"
+        completed = []
+        bridge.complete = lambda job, reply: completed.append((job["job_id"], reply))
+
+        self.assertTrue(bridge.run_once())
+
+        self.assertEqual(completed, [("private-job-id", "private reply")])
+        self.assertEqual(
+            bridge.metrics_snapshot(),
+            {
+                "poll_attempts": 1,
+                "idle_polls": 0,
+                "jobs_completed": 1,
+                "handler_failures": 0,
+                "transport_failures": 0,
+                "shutdowns": 0,
+            },
+        )
+        self.assertEqual(set(bridge.metrics_snapshot()), {
+            "poll_attempts",
+            "idle_polls",
+            "jobs_completed",
+            "handler_failures",
+            "transport_failures",
+            "shutdowns",
+        })
+
+    def test_transport_and_unexpected_handler_failures_are_counted_and_propagated(self):
+        bridge = self._bridge()
+        bridge.pull_one = lambda: (_ for _ in ()).throw(BridgeError("private endpoint detail"))
+
+        with self.assertRaisesRegex(BridgeError, "private endpoint detail"):
+            bridge.run_once()
+
+        self.assertEqual(bridge.metrics_snapshot()["transport_failures"], 1)
+        self.assertEqual(bridge.metrics_snapshot()["jobs_completed"], 0)
+
+        bridge = self._bridge()
+        bridge.pull_one = lambda: {"job_id": "private-job"}
+        bridge.process_job = lambda _job: (_ for _ in ()).throw(RuntimeError("private handler detail"))
+
+        with self.assertRaisesRegex(RuntimeError, "private handler detail"):
+            bridge.run_once()
+
+        self.assertEqual(bridge.metrics_snapshot()["handler_failures"], 1)
+        self.assertEqual(bridge.metrics_snapshot()["transport_failures"], 0)
+        self.assertEqual(bridge.metrics_snapshot()["jobs_completed"], 0)
+
+    def test_metrics_log_is_allowlisted_and_never_contains_job_or_message_data(self):
+        bridge = self._bridge()
+        bridge.metrics.poll_attempts = 4
+        bridge.metrics.idle_polls = 2
+        bridge.metrics.jobs_completed = 1
+        bridge.metrics.handler_failures = 3
+        bridge.metrics.transport_failures = 2
+        bridge.metrics.shutdowns = 0
+
+        with patch("bridge.LOGGER.info") as info:
+            bridge._log_metrics(force=True)
+
+        args, kwargs = info.call_args
+        message = args[0]
+        self.assertIn("bridge_metrics", message)
+        self.assertEqual(
+            kwargs["extra"],
+            {
+                "event": "bridge_metrics",
+                "poll_attempts": 4,
+                "idle_polls": 2,
+                "jobs_completed": 1,
+                "handler_failures": 3,
+                "transport_failures": 2,
+                "shutdowns": 0,
+            },
+        )
+        rendered = message % args[1:]
+        self.assertNotIn("private-job-id", rendered)
+        self.assertNotIn("private message", rendered)
+        self.assertNotIn("123456789", rendered)
 
 
 class UrlPolicyTests(unittest.TestCase):
