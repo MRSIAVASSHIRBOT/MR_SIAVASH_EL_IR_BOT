@@ -655,6 +655,124 @@ export default {
       );
     }
 
+
+    if (url.pathname === "/admin/delivery-unknown" || url.pathname === "/admin/delivery-unknown/resolve") {
+      if (request.method !== "GET" && request.method !== "POST") {
+        return json({ error: "method_not_allowed" }, 405);
+      }
+      const reviewSecret = typeof env.DELIVERY_REVIEW_SECRET === "string"
+        ? env.DELIVERY_REVIEW_SECRET
+        : "";
+      if (reviewSecret.length < 32 || reviewSecret.length > 128) {
+        return json({ error: "delivery_review_not_configured" }, 503);
+      }
+      const authorization = request.headers.get("Authorization") || "";
+      if (!constantTimeEqual(authorization, `Bearer ${reviewSecret}`)) {
+        return json({ error: "unauthorized" }, 401);
+      }
+      if (!env.DB || typeof env.DB.prepare !== "function") {
+        return json({ error: "service_not_configured" }, 503);
+      }
+      if (request.method === "GET") {
+        const parsedLimit = Number(url.searchParams.get("limit") || "20");
+        const limit = Number.isSafeInteger(parsedLimit) ? Math.max(1, Math.min(parsedLimit, 50)) : 20;
+        try {
+          const [jobs, updates, counts] = await Promise.all([
+            env.DB.prepare(
+              "SELECT job_id AS resource_id, attempts AS queue_attempts, last_error, updated_at AS detected_at, (SELECT COUNT(*) FROM telegram_delivery_attempts a WHERE a.job_id=telegram_jobs.job_id) AS delivery_attempt_count, (SELECT MAX(started_at) FROM telegram_delivery_attempts a WHERE a.job_id=telegram_jobs.job_id) AS last_attempt_at FROM telegram_jobs WHERE state='delivery_unknown' ORDER BY updated_at LIMIT ?",
+            ).bind(limit).all(),
+            env.DB.prepare(
+              "SELECT CAST(update_id AS TEXT) AS resource_id, attempts AS queue_attempts, NULL AS last_error, COALESCE(processed_at, 0) AS detected_at, (SELECT COUNT(*) FROM telegram_delivery_attempts a WHERE a.update_id=telegram_processed_updates.update_id) AS delivery_attempt_count, (SELECT MAX(started_at) FROM telegram_delivery_attempts a WHERE a.update_id=telegram_processed_updates.update_id) AS last_attempt_at FROM telegram_processed_updates WHERE state='delivery_unknown' ORDER BY update_id LIMIT ?",
+            ).bind(limit).all(),
+            env.DB.prepare(
+              "SELECT (SELECT COUNT(*) FROM telegram_jobs WHERE state='delivery_unknown') AS unknown_jobs, (SELECT COUNT(*) FROM telegram_processed_updates WHERE state='delivery_unknown') AS unknown_updates",
+            ).first(),
+          ]);
+          const items = [
+            ...(Array.isArray(jobs?.results) ? jobs.results : []).map((item) => ({ resource_type: "job", ...item })),
+            ...(Array.isArray(updates?.results) ? updates.results : []).map((item) => ({ resource_type: "update", ...item })),
+          ].sort((left, right) => Number(left.detected_at || 0) - Number(right.detected_at || 0)).slice(0, limit);
+          return json({
+            items,
+            total_unknown: Number(counts?.unknown_jobs || 0) + Number(counts?.unknown_updates || 0),
+            limit,
+            automatic_replay: false,
+          });
+        } catch {
+          return json({ error: "delivery_review_query_failed" }, 503);
+        }
+      }
+
+      if (typeof env.DB.batch !== "function") {
+        return json({ error: "atomic_review_unavailable" }, 503);
+      }
+      const parsed = await readBoundedJson(request, 4096);
+      if (!parsed.ok) return json({ error: "invalid_payload" }, parsed.status);
+      const payload = parsed.value;
+      const resourceType = payload?.resource_type;
+      const resourceId = typeof payload?.resource_id === "string" ? payload.resource_id : "";
+      const decision = payload?.decision;
+      const reasonCode = payload?.reason_code;
+      const allowedReasons = new Set(["telegram_chat_history_checked", "recipient_confirmation"]);
+      if (
+        !payload || typeof payload !== "object" || Array.isArray(payload)
+        || Object.keys(payload).sort().join(",") !== "decision,reason_code,resource_id,resource_type"
+        || !["job", "update"].includes(resourceType)
+        || !["confirmed_delivered", "confirmed_not_delivered"].includes(decision)
+        || !allowedReasons.has(reasonCode)
+        || (resourceType === "job" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId))
+        || (resourceType === "update" && (!/^\d{1,20}$/.test(resourceId) || !Number.isSafeInteger(Number(resourceId)) || Number(resourceId) <= 0))
+      ) {
+        return json({ error: "invalid_resolution" }, 400);
+      }
+      const nextState = decision === "confirmed_delivered" ? "done" : "failed";
+      const marker = "operator_review_" + decision;
+      const reviewId = crypto.randomUUID();
+      const reviewedAt = Math.floor(Date.now() / 1000);
+      const reviewerFingerprint = await sha256Hex(reviewSecret);
+      try {
+        let statements;
+        if (resourceType === "job") {
+          statements = [
+            env.DB.prepare(
+              "UPDATE telegram_jobs SET state=?, lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=? WHERE job_id=? AND state='delivery_unknown'",
+            ).bind(nextState, marker, reviewedAt, resourceId),
+            env.DB.prepare(
+              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'job', job_id, ?, ?, ?, ? FROM telegram_jobs WHERE job_id=? AND state=? AND last_error=?",
+            ).bind(reviewId, decision, reasonCode, reviewerFingerprint, reviewedAt, resourceId, nextState, marker),
+          ];
+        } else {
+          statements = [
+            env.DB.prepare(
+              "UPDATE telegram_processed_updates SET state=?, lease_until=0, lease_token_hash=NULL, processed_at=? WHERE update_id=? AND state='delivery_unknown'",
+            ).bind(nextState, reviewedAt, Number(resourceId)),
+            env.DB.prepare(
+              "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'update', CAST(update_id AS TEXT), ?, ?, ?, ? FROM telegram_processed_updates WHERE update_id=? AND state=? AND processed_at=?",
+            ).bind(reviewId, decision, reasonCode, reviewerFingerprint, reviewedAt, Number(resourceId), nextState, reviewedAt),
+          ];
+        }
+        const results = await env.DB.batch(statements);
+        if (
+          !Array.isArray(results)
+          || Number(results[0]?.meta?.changes) !== 1
+          || Number(results[1]?.meta?.changes) !== 1
+        ) {
+          return json({ error: "delivery_unknown_not_resolved" }, 409);
+        }
+        return json({
+          ok: true,
+          review_id: reviewId,
+          resource_type: resourceType,
+          resource_id: resourceId,
+          decision,
+          state: nextState,
+          automatic_replay: false,
+        });
+      } catch {
+        return json({ error: "delivery_review_failed" }, 503);
+      }
+    }
+
     if (url.pathname === "/admin/register-webhook") {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
       if (!env.WEBHOOK_SETUP_SECRET || String(env.WEBHOOK_SETUP_SECRET).length < 32) {
