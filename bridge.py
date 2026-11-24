@@ -28,10 +28,37 @@ HUB_CLIENT_ID_DEFAULT = "3a1c9d72-6f84-4b35-9e21-7d0c8a6f4b52"
 DEFAULT_WORKER_URL = "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev"
 EXPECTED_WORKER_HOST = "mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev"
 MAX_RESPONSE_BYTES = 64 * 1024
+MAX_BRIDGE_REPLY_UTF16_UNITS = 3900
 
 
 class BridgeError(RuntimeError):
     """A safe, user-displayable bridge failure."""
+
+
+def _truncate_bridge_reply(value: str) -> str:
+    """Fit a reply to the Worker contract in UTF-16 units without splitting Unicode."""
+    if not isinstance(value, str):
+        raise BridgeError("Bridge reply must be text.")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise BridgeError("Bridge reply contains invalid Unicode text.") from None
+    if not value.strip():
+        raise BridgeError("Bridge reply must not be empty.")
+
+    parts: list[str] = []
+    used_units = 0
+    for character in value:
+        units = 2 if ord(character) > 0xFFFF else 1
+        if used_units + units > MAX_BRIDGE_REPLY_UTF16_UNITS:
+            break
+        parts.append(character)
+        used_units += units
+
+    result = "".join(parts)
+    if not result.strip():
+        raise BridgeError("Bridge reply is empty after applying the size limit.")
+    return result
 
 
 class HubHTTPError(BridgeError):
@@ -507,12 +534,13 @@ class LocalBridge:
             return str(exc)
 
     def complete(self, job: dict[str, Any], reply: str) -> None:
+        safe_reply = _truncate_bridge_reply(reply)
         self._signed_worker_post(
             "/bridge/complete",
             {
                 "job_id": job.get("job_id"),
                 "lease_token": job.get("lease_token"),
-                "reply": reply[:4000],
+                "reply": safe_reply,
             },
         )
 
