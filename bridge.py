@@ -19,7 +19,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from uuid import uuid4
+from uuid import RFC_4122, UUID, uuid4
 
 LOGGER = logging.getLogger("mr_siavash_bridge")
 SERVICE_NAME = "MR_SIAVASH_EL_IR_BOT"
@@ -29,6 +29,21 @@ DEFAULT_WORKER_URL = "https://mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev"
 EXPECTED_WORKER_HOST = "mr-siavash-el-ir-bot.mrsiavashirbot.workers.dev"
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_BRIDGE_REPLY_UTF16_UNITS = 3900
+
+
+def canonical_bridge_correlation_id(value: object) -> str | None:
+    """Accept only canonical RFC 4122 UUIDs for diagnostic cross-service tracing."""
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        parsed = UUID(value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if parsed.variant != RFC_4122 or parsed.version not in {1, 2, 3, 4, 5, 6, 7, 8}:
+        return None
+    if str(parsed) != value:
+        return None
+    return value
 
 
 class BridgeError(RuntimeError):
@@ -361,15 +376,32 @@ class LocalBridge:
         access_token: str | None = None,
         extra_headers: dict[str, str] | None = None,
         request_id: str | None = None,
+        correlation_id: str | None = None,
     ) -> dict[str, Any]:
         request_id = request_id or str(uuid4())
+        if canonical_bridge_correlation_id(request_id) is None:
+            raise BridgeError("Hub request ID is invalid.")
+        if correlation_id is not None and canonical_bridge_correlation_id(correlation_id) is None:
+            raise BridgeError("Bridge correlation ID is invalid.")
         headers = {"Content-Type": "application/json"}
+        reserved_headers = {
+            "authorization",
+            "content-type",
+            "x-telegram-user-id",
+            "x-request-id",
+            "x-correlation-id",
+        }
         if access_token:
             headers["Authorization"] = f"Bearer {access_token}"
             headers["X-Telegram-User-Id"] = str(self.config.telegram_owner_id)
         if extra_headers:
-            headers.update(extra_headers)
+            for name, value in extra_headers.items():
+                if not isinstance(name, str) or name.lower() in reserved_headers:
+                    continue
+                headers[name] = value
         headers["X-Request-ID"] = request_id
+        if correlation_id is not None:
+            headers["X-Correlation-ID"] = correlation_id
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
         route_path = urlsplit(path).path
         route_templates = {
@@ -390,7 +422,7 @@ class LocalBridge:
             route_template=route_template,
         )
 
-    def _pair(self, pairing_code: str) -> str:
+    def _pair(self, pairing_code: str, correlation_id: str | None = None) -> str:
         if self._load_hub_session():
             return "این کلاینت قبلاً جفت‌سازی شده است. برای بررسی اتصال /status را بفرست."
         result = self._hub_request(
@@ -401,6 +433,7 @@ class LocalBridge:
                 "telegram_user_id": self.config.telegram_owner_id,
                 "client_id": self.config.client_id,
             },
+            correlation_id=correlation_id,
         )
         if not result.get("access_token") or not result.get("refresh_token"):
             raise BridgeError("پاسخ جفت‌سازی HUB کامل نیست.")
@@ -412,7 +445,9 @@ class LocalBridge:
         })
         return "اتصال امن به HUB محلی برقرار شد. اعتبارنامه‌ها فقط در OS Keyring ذخیره شدند. ✨"
 
-    def _refresh_session(self, session: dict[str, Any]) -> None:
+    def _refresh_session(
+        self, session: dict[str, Any], correlation_id: str | None = None
+    ) -> None:
         refreshed = self._hub_request(
             "/integrations/telegram/refresh",
             "POST",
@@ -420,6 +455,7 @@ class LocalBridge:
                 "refresh_token": session["refresh_token"],
                 "telegram_user_id": self.config.telegram_owner_id,
             },
+            correlation_id=correlation_id,
         )
         if not refreshed.get("access_token"):
             raise BridgeError("HUB نتوانست نشست کلاینت را تمدید کند؛ اتصال را بررسی یا دوباره جفت‌سازی کن.")
@@ -428,12 +464,12 @@ class LocalBridge:
         session["scopes"] = refreshed.get("scopes", session.get("scopes", []))
         self._save_hub_session(session)
 
-    def _session(self) -> dict[str, Any] | None:
+    def _session(self, correlation_id: str | None = None) -> dict[str, Any] | None:
         session = self._load_hub_session()
         if not session:
             return None
         if int(session.get("access_expires_at", 0)) <= int(time.time()) + 30:
-            self._refresh_session(session)
+            self._refresh_session(session, correlation_id=correlation_id)
         return session
 
     def _hub_authenticated_request(
@@ -443,6 +479,7 @@ class LocalBridge:
         method: str = "GET",
         payload: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
+        correlation_id: str | None = None,
     ) -> dict[str, Any]:
         request_id = str(uuid4())
         try:
@@ -453,11 +490,12 @@ class LocalBridge:
                 access_token=session["access_token"],
                 extra_headers=extra_headers,
                 request_id=request_id,
+                correlation_id=correlation_id,
             )
         except HubHTTPError as exc:
             if exc.status_code != 401:
                 raise
-        self._refresh_session(session)
+        self._refresh_session(session, correlation_id=correlation_id)
         return self._hub_request(
             path,
             method,
@@ -465,6 +503,7 @@ class LocalBridge:
             access_token=session["access_token"],
             extra_headers=extra_headers,
             request_id=request_id,
+            correlation_id=correlation_id,
         )
 
     def _signed_worker_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -497,6 +536,9 @@ class LocalBridge:
             return "درخواست به دلیل شناسه نامعتبر رد شد."
         if job_user_id != self.config.telegram_owner_id or job_chat_id != self.config.telegram_owner_id:
             return "درخواست به دلیل عدم تطابق شناسه مالک رد شد."
+        correlation_id = canonical_bridge_correlation_id(job.get("job_id"))
+        if correlation_id is None:
+            return "درخواست به دلیل شناسه هم‌بستگی نامعتبر رد شد."
         payload = job.get("payload")
         if not isinstance(payload, dict):
             return "درخواست دریافتی معتبر نبود."
@@ -506,14 +548,15 @@ class LocalBridge:
                 code = payload.get("pairing_code")
                 if not isinstance(code, str) or not 32 <= len(code) <= 128:
                     return "کد جفت‌سازی معتبر نیست."
-                return self._pair(code)
-            session = self._session()
+                return self._pair(code, correlation_id=correlation_id)
+            session = self._session(correlation_id=correlation_id)
             if not session:
                 return "هنوز به HUB متصل نشده‌ای. ابتدا از پنل محلی HUB کد یک‌بارمصرف بساز و سپس /pair CODE را ارسال کن."
             if command == "status":
                 status = self._hub_authenticated_request(
                     "/integrations/telegram/status",
                     session=session,
+                    correlation_id=correlation_id,
                 )
                 scopes = status.get("scopes", [])
                 return (
@@ -527,6 +570,7 @@ class LocalBridge:
                 result = self._hub_authenticated_request(
                     "/integrations/telegram/tasks?limit=10",
                     session=session,
+                    correlation_id=correlation_id,
                 )
                 tasks = result.get("tasks", [])
                 if not tasks:
@@ -555,6 +599,7 @@ class LocalBridge:
                     "POST",
                     {"task_type": task_type, "description": description.strip()},
                     extra_headers={"Idempotency-Key": idempotency_key},
+                    correlation_id=correlation_id,
                 )
                 task_id = created.get("task_id", "نامشخص")
                 status = created.get("status", "نامشخص")
@@ -578,6 +623,7 @@ class LocalBridge:
                 result = self._hub_authenticated_request(
                     f"/integrations/telegram/tasks/{task_id}/result",
                     session=session,
+                    correlation_id=correlation_id,
                 )
                 rendered = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
                 if len(rendered) > 3500:
