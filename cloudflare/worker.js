@@ -645,6 +645,20 @@ export default {
         try {
           const probe = await env.DB.prepare("SELECT 1 AS ok").first();
           ready = Number(probe?.ok) === 1;
+          if (ready) {
+            // LIMIT 0 validates the current D1 contract without reading queue/session rows.
+            const schemaProbes = [
+              "SELECT client_id, telegram_user_id, credential_ciphertext, access_expires_at, scopes_json, updated_at FROM telegram_sessions LIMIT 0",
+              "SELECT update_id, state, lease_until, processed_at, attempts, expires_at, lease_token_hash FROM telegram_processed_updates LIMIT 0",
+              "SELECT job_id, update_id, chat_id, telegram_user_id, payload_ciphertext, state, lease_until, lease_token_hash, attempts, created_at, updated_at, available_at, expires_at, last_error FROM telegram_jobs LIMIT 0",
+              "SELECT attempt_id, update_id, job_id, channel, outcome, http_status, telegram_error_code, retry_after, error_kind, started_at, completed_at FROM telegram_delivery_attempts LIMIT 0",
+              "SELECT nonce_hash, expires_at FROM bridge_nonces LIMIT 0",
+              "SELECT review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at FROM telegram_delivery_reviews LIMIT 0",
+            ];
+            for (const query of schemaProbes) {
+              await env.DB.prepare(query).first();
+            }
+          }
         } catch {
           ready = false;
         }
