@@ -35,13 +35,27 @@
 Copy-Item .env.example .env
 python -m pip install -r requirements.txt
 npm run test:worker
-python -m compileall -q bot.py bridge.py scripts tests
+python -m compileall -q bot.py bridge.py self_core.py scripts tests
 python -m unittest discover -s tests -v
 ```
 
 برای پیکربندی مستقل Cloudflare توسعه، `cloudflare/wrangler.dev.jsonc.example` را به `cloudflare/wrangler.dev.jsonc` کپی کن، شناسهٔ D1 توسعه و hostname را جایگزین کن و Secretها را فقط با Wrangler Secret Store اضافه کن. فایل محلی در `.gitignore` قرار دارد.
 
 راهنمای Migrationهای D1، تنظیم Worker، متغیرهای EL_AI، health/readiness، پایش و acceptance checklist در [`cloudflare/README.md`](cloudflare/README.md) است.
+
+
+## Runtime و Docker
+
+- اجرای پیش‌فرض Docker از ورودی موجود و قابل‌پشتیبانی `bot.py` استفاده می‌کند؛ فایل اصلی بدون پسوند `MR_SIAVASH_EL_IR_BOT` عمداً بازنویسی یا حذف نشده و تا پایان اصلاح syntax و entrypoint نباید هدف اجرای Docker باشد.
+- `docker-compose.yml` از `.env` استفاده می‌کند؛ ابتدا `.env.example` را به `.env` کپی کن و فقط مقادیر لازم را در فایل محلی وارد کن. پورت healthcheck فقط روی loopback کانتینر bind می‌شود و به میزبان publish نمی‌شود.
+- `self_core.py` نشست Telethon را از OS Keyring می‌خواند/در آن ذخیره می‌کند. مقدار legacy موجود در SQLite خودکار خوانده یا حذف نمی‌شود؛ متد `migrate_legacy_session_to_keyring(confirmed=True)` فقط پس از فراخوانی صریح، کپی موفق و تأیید خواندن از Keyring، نسخهٔ plaintext قدیمی را جابه‌جا می‌کند.
+- مسیر `self_core.py` هنوز از فایل اصلی یکپارچه جداست؛ اتصال نهایی این ماژول به فایل اصلی پس از پایان دیباگ و بررسی قراردادهای آن انجام می‌شود.
+
+## Business Bot
+
+- Worker از updateهای `business_connection` و `business_message` پشتیبانی محدود دارد. برای فعال‌شدن پردازش باید `BUSINESS_ALLOWED_CHAT_IDS` در متغیرهای Worker با شناسه‌های دقیق گفتگوهای آزمایشی تنظیم شود؛ مقدار پیش‌فرض خالی است و هیچ گفتگویی پردازش نمی‌شود.
+- در این فاز فقط پیام‌های متنی `/start`، `/help` و `/status` در گفتگوهای allowlist‌شده پاسخ می‌گیرند. متن آزاد، رسانه و ارسال به EL_AI/Hub از مسیر Business هنوز فعال نیست.
+- شناسهٔ اتصال Business در D1 به‌صورت hash ذخیره می‌شود. Migration `0006_business_connections.sql` باید فقط در D1 توسعه، پس از بررسی و با برنامهٔ بازگشت اجرا شود.
 
 ## تنظیمات اتصال EL_AI
 
