@@ -856,7 +856,7 @@ export default {
               await env.DB.prepare(
                 "UPDATE telegram_processed_updates SET state='retry', lease_until=unixepoch()+?, lease_token_hash=NULL WHERE update_id=? AND state='sending' AND lease_until >= unixepoch() AND lease_token_hash=?",
               ).bind(delay, update.update_id, leaseHash).run();
-              console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", update_id: update.update_id, attempt: attempts, retry_after: delay, reason }));
+              console.error(JSON.stringify({ event: "telegram_update_retry_scheduled", attempt: attempts, retry_after: delay, reason }));
               return json({ error: "temporary_failure" }, 503, { "retry-after": String(delay) });
             }
             await env.DB.prepare(
@@ -871,7 +871,7 @@ export default {
           } catch { /* lease expires */ }
         }
         const reason = error instanceof TelegramDeliveryError ? error.errorKind : "internal_error";
-        console.error(JSON.stringify({ event: "telegram_update_failed", update_id: update.update_id, reason }));
+        console.error(JSON.stringify({ event: "telegram_update_failed", reason }));
         return json({ error: "temporary_failure" }, 503);
       }
     }
