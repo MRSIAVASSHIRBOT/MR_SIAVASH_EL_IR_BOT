@@ -10,7 +10,8 @@
   },
   "vars": {
     "ALLOWED_TELEGRAM_USER_ID": "REPLACE_WITH_TEST_OWNER_ID",
-    "TELEGRAM_WEBHOOK_URL": "https://REPLACE_WITH_DEV_WORKER_HOST/telegram/webhook"
+    "TELEGRAM_WEBHOOK_URL": "https://REPLACE_WITH_DEV_WORKER_HOST/telegram/webhook",
+    "BUSINESS_ALLOWED_CHAT_IDS": ""
   },
   "d1_databases": [
     {
