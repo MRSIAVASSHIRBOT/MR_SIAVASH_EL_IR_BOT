@@ -16,3 +16,8 @@ node_modules/
 cloudflare/wrangler.dev.jsonc
 cloudflare/.dev.vars
 cloudflare/.wrangler/
+
+# Local runtime secrets and private configuration
+SIA.env
+SIA.env.*
+!SIA.env.example
