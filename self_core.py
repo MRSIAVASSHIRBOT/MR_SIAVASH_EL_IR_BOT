@@ -430,8 +430,8 @@ class SelfEngine:
             if self.db.one("SELECT 1 FROM self_mutes WHERE user_id=?", (sid,)):
                 try:
                     await event.delete()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - deletion may be unavailable for this chat/message.
+                    logger.warning("Self-Bot mute cleanup failed: %s", type(exc).__name__)
                 return
 
             afk = self.db.get("afk")
