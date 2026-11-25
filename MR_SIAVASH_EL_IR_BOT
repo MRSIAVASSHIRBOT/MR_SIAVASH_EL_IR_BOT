@@ -1,2048 +1,1862 @@
-═════════════════════════════════════════
+# -*- coding: utf-8 -*-
+# MR_SIAVASH ELITE v8.0 FINAL — Fully complete. Zero stubs.
 
 import os, sys, json, sqlite3, secrets, re, base64, requests, socket, subprocess
 import time, hashlib, io, tempfile, zipfile, csv, struct, statistics, threading
 import random, urllib.parse, codecs, httpx, shlex, ssl, functools, traceback
-import logging, signal, string, asyncio, atexit, math, pickle, importlib, inspect
+import logging, signal, string, asyncio, atexit, math, importlib
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from html import escape, unescape
 from logging.handlers import RotatingFileHandler
 
-─── OPTIONAL IMPORTS (graceful) ────────────────────────────────────────
-
-def _try(mod, attr=None):
-try:
-m = importlib.import_module(mod)
-return getattr(m, attr) if attr else m
-except Exception:
-return None
+def _try(m, a=None):
+    try:
+        mod = importlib.import_module(m)
+        return getattr(mod, a) if a else mod
+    except: return None
 
 Image, ExifTags = _try("PIL.Image"), _try("PIL.ExifTags")
 BeautifulSoup = _try("bs4", "BeautifulSoup")
 np = _try("numpy")
-cosine = _try("scipy.spatial.distance", "cosine")
 qrcode = _try("qrcode")
 jdatetime = _try("jdatetime")
 PyPDF2 = _try("PyPDF2")
 Document = _try("docx", "Document")
 openpyxl = _try("openpyxl")
-exifread = _try("exifread")
 dns = _try("dns.resolver")
 whois = _try("whois")
 FPDF = _try("fpdf", "FPDF")
 Groq = _try("groq", "Groq")
 Flask = _try("flask", "Flask")
-request_flask = _try("flask", "request")
-abort_flask = _try("flask", "abort")
-pytesseract = _try("pytesseract")
+req = _try("flask", "request")
+abort = _try("flask", "abort")
+pyzbar = _try("pyzbar.pyzbar", "decode")
 
-Telethon (multi-import, defensive)
-
-TelegramClient = events = tl_functions = tl_errors = StringSession = None
 try:
-from telethon import TelegramClient, events, functions as tl_functions, errors as tl_errors
-from telethon.sessions import StringSession
-TELETHON_OK = True
-except Exception:
-TELETHON_OK = False
+    from telethon import TelegramClient, events, functions as tlfn, errors as tlerr
+    from telethon.sessions import StringSession
+    TELETHON_OK = True
+except: TELETHON_OK = False
 
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, Update
+from ai_router import AIRouter, Provider
 
-═══════════════════════════════════════════════════════════════════════════
-
-PATHS + LOGGING
-
-═══════════════════════════════════════════════════════════════════════════
-
-BASE = os.path.dirname(os.path.abspath(file))
+# ═══ PATHS ═══
+BASE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE)
-for d in ("data", "data/library", "data/breach", "data/logs", "data/plugins", "data/cache"):
-os.makedirs(os.path.join(BASE, d), exist_ok=True)
+for d in ("data","data/library","data/breach","data/logs","data/plugins","data/backups"):
+    os.makedirs(os.path.join(BASE, d), exist_ok=True)
 
-LOG_PATH = os.path.join(BASE, "data", "logs", "bot.log")
-_log = RotatingFileHandler(LOG_PATH, maxBytes=510241024, backupCount=5, encoding="utf-8")
-_log.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-logging.basicConfig(level=logging.INFO, handlers=[_log, logging.StreamHandler()])
+_lh = RotatingFileHandler(os.path.join(BASE,"data","logs","bot.log"), maxBytes=5*1024*1024, backupCount=5, encoding="utf-8")
+_lh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+logging.basicConfig(level=logging.INFO, handlers=[_lh, logging.StreamHandler()])
 logger = logging.getLogger("elite")
-for name in ("telebot", "telethon", "httpx", "urllib3"):
-logging.getLogger(name).setLevel(logging.WARNING)
+for n in ("telebot","telethon","httpx","urllib3"): logging.getLogger(n).setLevel(logging.WARNING)
 
-═══════════════════════════════════════════════════════════════════════════
+# ═══ CONFIG ═══
+def _load_cfg():
+    c = {}
+    p = os.path.join(BASE, "SIA.env")
+    if os.path.exists(p):
+        for ln in open(p, encoding="utf-8"):
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and "=" in ln:
+                k, v = ln.split("=", 1)
+                c[k.strip()] = v.strip().strip("'").strip('"')
+    c.update({k: v for k, v in os.environ.items()})
+    return c
 
-CONFIG
-
-═══════════════════════════════════════════════════════════════════════════
-
-def load_cfg():
-c = {}
-p = os.path.join(BASE, "SIA.env")
-if os.path.exists(p):
-with open(p, "r", encoding="utf-8") as f:
-for ln in f:
-ln = ln.strip()
-if not ln or ln.startswith("#") or "=" not in ln:
-continue
-k, v = ln.split("=", 1)
-c[k.strip()] = v.strip().strip("'").strip('"')
-for k in os.environ:
-c[k] = os.environ[k]
-return c
-
-CFG = load_cfg()
-
+CFG = _load_cfg()
 def cfg(k, d=None): return CFG.get(k, d)
 def cfg_int(k, d=0):
-try: return int(CFG.get(k, d))
-except Exception: return d
+    try: return int(CFG.get(k, d))
+    except: return d
 def cfg_bool(k, d=False):
-v = CFG.get(k, "")
-return str(v).lower() in ("1", "yes", "true", "on") if v else d
+    v = CFG.get(k, "")
+    return str(v).lower() in ("1","yes","true","on") if v else d
 
 TOKEN = cfg("TELEGRAM_TOKEN", "")
-GROQ_KEY = cfg("GROQ_API_KEY", "")
-GROQ_MODEL = cfg("GROQ_MODEL", "llama-3.1-70b-versatile")
 ADMINS = [int(x) for x in cfg("ADMIN_IDS", "").split(",") if x.strip().lstrip("-").isdigit()]
 OWNER = cfg("OWNER_NAME", "Siavash")
-IMGBB = cfg("IMGBB_API_KEY", "")
 WEBHOOK_URL = cfg("WEBHOOK_URL", "").rstrip("/")
 WEBHOOK_PORT = cfg_int("WEBHOOK_PORT", 8080)
 WEBHOOK_SECRET = cfg("WEBHOOK_SECRET", "")
-PLUGINS_DIR = os.path.join(BASE, "data", "plugins")
+if not TOKEN: print("❌ TELEGRAM_TOKEN missing"); sys.exit(1)
 
-if not TOKEN:
-print("❌ TELEGRAM_TOKEN missing"); sys.exit(1)
-if not ADMINS:
-print("⚠️ ADMIN_IDS خالی — همه‌چیز رباته قفل می‌مونه")
-
-═══════════════════════════════════════════════════════════════════════════
-
-GLOBAL STATE
-
-═══════════════════════════════════════════════════════════════════════════
-
+# ═══ STATE ═══
 START_TIME = time.time()
+HTTP = requests.Session()
+SHUTDOWN = threading.Event()
 BOT_USERNAME = None
 BOT_ID = None
-HTTP = requests.Session()
-AI_CACHE = {}
-AI_CACHE_TTL = 300
-SHUTDOWN = threading.Event()
-
-═══════════════════════════════════════════════════════════════════════════
-
-PROXY
-
-═══════════════════════════════════════════════════════════════════════════
 
 if cfg_bool("USE_PROXY"):
-pt = cfg("PROXY_TYPE", "socks5h")
-ph = cfg("PROXY_HOST", "127.0.0.1")
-pp = cfg("PROXY_PORT", "10808")
-if ph and pp:
-purl = f"{pt}://{ph}:{pp}"
-HTTP.proxies = {"http": purl, "https": purl}
-try:
-import telebot.apihelper as _api
-_api.proxy = {"http": purl, "https": purl}
-logger.info(f"🔌 proxy {purl}")
-except Exception as e:
-logger.warning(f"apihelper.proxy: {e}")
+    pt, ph, pp = cfg("PROXY_TYPE","socks5h"), cfg("PROXY_HOST","127.0.0.1"), cfg("PROXY_PORT","10808")
+    if ph and pp:
+        purl = f"{pt}://{ph}:{pp}"
+        HTTP.proxies = {"http": purl, "https": purl}
+        try:
+            import telebot.apihelper as _api
+            _api.proxy = {"http": purl, "https": purl}
+        except: pass
 
-═══════════════════════════════════════════════════════════════════════════
+# ═══ AI ═══
+AI = AIRouter(config_path=os.path.join(BASE,"data","ai_providers.json"), http_session=HTTP)
+AI.detect_local()
 
-DATABASES
+# ═══ DB ═══
+DB_PATH = os.path.join(BASE,"data","bot.db")
+SELF_DB = os.path.join(BASE,"data","self.db")
+LIB_DIR = os.path.join(BASE,"data","library")
+BREACH_DIR = os.path.join(BASE,"data","breach")
+BACKUP_DIR = os.path.join(BASE,"data","backups")
+_lock = threading.Lock()
 
-═══════════════════════════════════════════════════════════════════════════
-
-DB_PATH = os.path.join(BASE, "data", "bot.db")
-SELF_DB_PATH = os.path.join(BASE, "data", "self.db")
-LIB_DIR = os.path.join(BASE, "data", "library")
-BREACH_DIR = os.path.join(BASE, "data", "breach")
-DBS_LOCK = threading.Lock()
-
-def _conn(path):
-c = sqlite3.connect(path, timeout=15, check_same_thread=False)
-c.row_factory = sqlite3.Row
-return c
+def _cx(p):
+    c = sqlite3.connect(p, timeout=15, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
 
 def db(q, p=(), path=DB_PATH):
-with DBS_LOCK:
-c = _conn(path)
-try:
-cur = c.execute(q, p)
-c.commit()
-return cur.lastrowid if q.strip().upper().startswith(("INSERT", "REPLACE", "UPDATE", "DELETE")) else cur.fetchall()
-finally:
-c.close()
+    with _lock:
+        c = _cx(path)
+        try:
+            cur = c.execute(q, p); c.commit()
+            return cur.lastrowid if q.strip().upper().startswith(("INSERT","REPLACE","UPDATE","DELETE")) else cur.fetchall()
+        finally: c.close()
 
 def db1(q, p=(), path=DB_PATH):
-with DBS_LOCK:
-c = _conn(path)
-try:
-return c.execute(q, p).fetchone()
-finally:
-c.close()
+    with _lock:
+        c = _cx(path)
+        try: return c.execute(q, p).fetchone()
+        finally: c.close()
 
-def init_bot_db():
-c = _conn(DB_PATH)
-c.execute("PRAGMA journal_mode=WAL")
-c.execute("PRAGMA synchronous=NORMAL")
-c.executescript("""
-CREATE TABLE IF NOT EXISTS users(chat_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, last_active TEXT);
-CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
-CREATE TABLE IF NOT EXISTS msg_history(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, role TEXT, content TEXT, created_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_hist ON msg_history(user_id, id DESC);
-CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, kind TEXT, content TEXT, tokens INTEGER, created_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_mem ON memory(user_id, id DESC);
-CREATE TABLE IF NOT EXISTS ai_cache(hash TEXT PRIMARY KEY, response TEXT, created_at REAL);
-CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, message TEXT, status TEXT, admin_reply TEXT, created_at TEXT, replied_at TEXT);
-CREATE TABLE IF NOT EXISTS bans(user_id INTEGER PRIMARY KEY, reason TEXT, banned_at TEXT, until TEXT);
-CREATE TABLE IF NOT EXISTS faqs(id INTEGER PRIMARY KEY AUTOINCREMENT, keyword TEXT UNIQUE, answer TEXT, hits INTEGER DEFAULT 0, created_at TEXT);
-CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT, file_type TEXT, file_path TEXT, uploaded_by INTEGER, uploaded_at TEXT, tags TEXT, likes INTEGER DEFAULT 0, views INTEGER DEFAULT 0);
-CREATE VIRTUAL TABLE IF NOT EXISTS library_fts USING fts5(title, content, tags, content=library, content_rowid=id);
-CREATE TABLE IF NOT EXISTS pentest_history(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tool TEXT, target TEXT, results TEXT, executed_at TEXT);
-CREATE TABLE IF NOT EXISTS shadow_db(id INTEGER PRIMARY KEY AUTOINCREMENT, face_encoding TEXT, source_url TEXT, platform TEXT, username TEXT, image_url TEXT, added_by INTEGER, added_at TEXT);
-CREATE TABLE IF NOT EXISTS deepeye(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, file_name TEXT, hashes TEXT, metadata TEXT, sensitive TEXT, ai TEXT, analyzed_at TEXT);
-CREATE TABLE IF NOT EXISTS whisper(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, input_type TEXT, text_content TEXT, stylometry TEXT, profile TEXT, source TEXT, metadata TEXT, analyzed_at TEXT);
-CREATE TABLE IF NOT EXISTS capsules(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, text TEXT, send_at TEXT, sent INTEGER DEFAULT 0, created_at TEXT);
-CREATE TABLE IF NOT EXISTS rate_limits(user_id INTEGER, action TEXT, last_ts REAL, PRIMARY KEY(user_id, action));
-""")
-c.execute("CREATE TRIGGER IF NOT EXISTS lib_ai AFTER INSERT ON library BEGIN INSERT INTO library_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END")
-c.execute("CREATE TRIGGER IF NOT EXISTS lib_ad AFTER DELETE ON library BEGIN INSERT INTO library_fts(library_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); END")
-c.execute("CREATE TRIGGER IF NOT EXISTS lib_au AFTER UPDATE ON library BEGIN INSERT INTO library_fts(library_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); INSERT INTO library_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END")
-c.commit(); c.close()
+def init_dbs():
+    c = _cx(DB_PATH); c.execute("PRAGMA journal_mode=WAL")
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS users(chat_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, last_active TEXT);
+    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+    CREATE TABLE IF NOT EXISTS msg_history(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, role TEXT, content TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, kind TEXT, content TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS ai_cache(hash TEXT PRIMARY KEY, response TEXT, created_at REAL);
+    CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, message TEXT, status TEXT, admin_reply TEXT, created_at TEXT, replied_at TEXT);
+    CREATE TABLE IF NOT EXISTS bans(user_id INTEGER PRIMARY KEY, reason TEXT, banned_at TEXT, until TEXT);
+    CREATE TABLE IF NOT EXISTS faqs(id INTEGER PRIMARY KEY AUTOINCREMENT, keyword TEXT UNIQUE, answer TEXT, hits INTEGER DEFAULT 0, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, content TEXT, file_type TEXT, file_path TEXT, uploaded_by INTEGER, uploaded_at TEXT, tags TEXT, likes INTEGER DEFAULT 0, views INTEGER DEFAULT 0);
+    CREATE VIRTUAL TABLE IF NOT EXISTS library_fts USING fts5(title, content, tags, content=library, content_rowid=id);
+    CREATE TABLE IF NOT EXISTS pentest_history(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tool TEXT, target TEXT, results TEXT, executed_at TEXT);
+    CREATE TABLE IF NOT EXISTS deepeye(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, file_name TEXT, hashes TEXT, metadata TEXT, sensitive TEXT, ai TEXT, analyzed_at TEXT);
+    CREATE TABLE IF NOT EXISTS whisper(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, input_type TEXT, text_content TEXT, stylometry TEXT, profile TEXT, source TEXT, metadata TEXT, analyzed_at TEXT);
+    CREATE TABLE IF NOT EXISTS rate_limits(user_id INTEGER, action TEXT, last_ts REAL, PRIMARY KEY(user_id, action));
+    CREATE TABLE IF NOT EXISTS capsules(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER, text TEXT, send_at TEXT, sent INTEGER DEFAULT 0, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS analytics(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, action TEXT, detail TEXT, at TEXT);
+    """)
+    c.execute("CREATE TRIGGER IF NOT EXISTS lib_ai AFTER INSERT ON library BEGIN INSERT INTO library_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END")
+    c.execute("CREATE TRIGGER IF NOT EXISTS lib_ad AFTER DELETE ON library BEGIN INSERT INTO library_fts(library_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); END")
+    c.commit(); c.close()
 
-def init_self_db():
-c = _conn(SELF_DB_PATH)
-c.execute("PRAGMA journal_mode=WAL")
-c.executescript("""
-CREATE TABLE IF NOT EXISTS cfg(key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER DEFAULT 0, pattern TEXT, match_type TEXT DEFAULT 'contains', reply TEXT, priority INTEGER DEFAULT 5, cooldown INTEGER DEFAULT 30, enabled INTEGER DEFAULT 1, hits INTEGER DEFAULT 0, created_at TEXT);
-CREATE TABLE IF NOT EXISTS enemies(user_id INTEGER PRIMARY KEY, username TEXT, name TEXT, reason TEXT, blocked INTEGER DEFAULT 0, added_at TEXT);
-CREATE TABLE IF NOT EXISTS mutes(user_id INTEGER PRIMARY KEY, username TEXT, added_at TEXT);
-CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, text TEXT, run_at TEXT, repeat TEXT DEFAULT 'none', enabled INTEGER DEFAULT 1, created_at TEXT);
-CREATE TABLE IF NOT EXISTS saved_chats(chat_id INTEGER PRIMARY KEY, title TEXT, added_at TEXT);
-CREATE TABLE IF NOT EXISTS deleted_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, sender_id INTEGER, sender_name TEXT, text TEXT, media_type TEXT, saved_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_del ON deleted_msgs(chat_id, id DESC);
-CREATE TABLE IF NOT EXISTS sessions_fp(fp TEXT PRIMARY KEY, ip TEXT, device TEXT, first_seen TEXT, last_seen TEXT);
-CREATE TABLE IF NOT EXISTS style_profile(word TEXT PRIMARY KEY, count INTEGER DEFAULT 1, last_used TEXT);
-CREATE TABLE IF NOT EXISTS peer_rate(peer_id INTEGER PRIMARY KEY, successes INTEGER DEFAULT 0, flood_hits INTEGER DEFAULT 0, optimal_delay REAL DEFAULT 1.5, last_updated TEXT);
-""")
-c.commit(); c.close()
+    c = _cx(SELF_DB); c.execute("PRAGMA journal_mode=WAL")
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS cfg(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER DEFAULT 0, pattern TEXT, match_type TEXT DEFAULT 'contains', reply TEXT, priority INTEGER DEFAULT 5, cooldown INTEGER DEFAULT 30, enabled INTEGER DEFAULT 1, hits INTEGER DEFAULT 0, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS enemies(user_id INTEGER PRIMARY KEY, username TEXT, name TEXT, blocked INTEGER DEFAULT 0, added_at TEXT);
+    CREATE TABLE IF NOT EXISTS mutes(user_id INTEGER PRIMARY KEY, username TEXT, added_at TEXT);
+    CREATE TABLE IF NOT EXISTS saved_chats(chat_id INTEGER PRIMARY KEY, title TEXT, added_at TEXT);
+    CREATE TABLE IF NOT EXISTS deleted_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, sender_id INTEGER, sender_name TEXT, text TEXT, saved_at TEXT);
+    """)
+    c.commit(); c.close()
 
-init_bot_db()
-init_self_db()
+init_dbs()
 
-def db_set(k, v):
-db("REPLACE INTO settings(key,value,updated_at) VALUES (?,?,?)", (k, v, datetime.now().isoformat()))
-
+def db_set(k, v): db("REPLACE INTO settings(key,value,updated_at) VALUES (?,?,?)", (k, v, datetime.now().isoformat()))
 def db_get(k, d=None):
-r = db1("SELECT value FROM settings WHERE key=?", (k,))
-return r["value"] if r else d
+    r = db1("SELECT value FROM settings WHERE key=?", (k,)); return r["value"] if r else d
+def db_del(k): db("DELETE FROM settings WHERE key=?", (k,))
 
-def db_del(k):
-db("DELETE FROM settings WHERE key=?", (k,))
+# ═══ AI HELPERS ═══
+def ai_ask(prompt, system=None, max_tokens=512, temp=0.7):
+    h = hashlib.sha256(f"{system}::{prompt}::{max_tokens}".encode()).hexdigest()
+    r = db1("SELECT response,created_at FROM ai_cache WHERE hash=?", (h,))
+    if r and time.time() - r["created_at"] < 300: return r["response"]
+    txt, _ = AI.ask(prompt, system)
+    if not txt: return None
+    db("REPLACE INTO ai_cache(hash,response,created_at) VALUES (?,?,?)", (h, txt, time.time()))
+    return txt
 
-═══════════════════════════════════════════════════════════════════════════
-
-UTILS
-
-═══════════════════════════════════════════════════════════════════════════
-
-def now_j():
-if jdatetime:
-try: return jdatetime.datetime.now().strftime("%Y/%m/%d %H:%M")
-except Exception: pass
-return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-def clean_t(t):
-t = (t or "").strip()
-for p in ("https://", "http://", "ftp://"):
-if t.lower().startswith(p): t = t[len(p):]
-return t.split("/")[0].split(":")[0]
-
-def human_bytes(n):
-for u in ("B", "KB", "MB", "GB"):
-if n < 1024: return f"{n:.1f}{u}"
-n /= 1024
-return f"{n:.1f}TB"
-
-def human_time(sec):
-sec = int(sec)
-d, r = divmod(sec, 86400); h, r = divmod(r, 3600); m, s = divmod(r, 60)
-parts = []
-if d: parts.append(f"{d}d")
-if h: parts.append(f"{h}h")
-if m: parts.append(f"{m}m")
-if s and not d: parts.append(f"{s}s")
-return " ".join(parts) or "0s"
-
-def safe_cut(s, n=4000):
-if not s: return ""
-return s if len(s) <= n else s[:n-3] + "..."
-
-def reg_user(m):
-db("REPLACE INTO users(chat_id,username,first_name,last_active) VALUES (?,?,?,?)",
-(m.chat.id, m.from_user.username or "", m.from_user.first_name or "", datetime.now().isoformat()))
-
-def is_admin(uid): return uid in ADMINS
-def is_banned(uid):
-r = db1("SELECT * FROM bans WHERE user_id=?", (uid,))
-if not r: return False
-if r["until"] and r["until"] < datetime.now().isoformat():
-db("DELETE FROM bans WHERE user_id=?", (uid,))
-return False
-return True
-
-def rate_ok(uid, action="default", cooldown=1.5):
-if is_admin(uid): return True
-r = db1("SELECT last_ts FROM rate_limits WHERE user_id=? AND action=?", (uid, action))
-now = time.time()
-if r and now - r["last_ts"] < cooldown: return False
-db("REPLACE INTO rate_limits(user_id,action,last_ts) VALUES (?,?,?)", (uid, action, now))
-return True
-
-═══════════════════════════════════════════════════════════════════════════
-
-BOT INIT
-
-═══════════════════════════════════════════════════════════════════════════
-
-bot = telebot.TeleBot(TOKEN, parse_mode=None)
-try:
-_me = bot.get_me()
-BOT_USERNAME = _me.username
-BOT_ID = _me.id
-logger.info(f"✅ @{BOT_USERNAME} connected")
-except Exception as e:
-logger.error(f"get_me: {e}")
-
-═══════════════════════════════════════════════════════════════════════════
-
-AI ENGINE — Multi-model, Streaming, Cache, Memory
-
-═══════════════════════════════════════════════════════════════════════════
-
-def _groq_client():
-if not GROQ_KEY or not Groq: return None
-try: return Groq(api_key=GROQ_KEY)
-except Exception: return None
-
-def ai_ask(prompt, system=None, max_tokens=512, temperature=0.7):
-"""Single-shot with cache."""
-h = hashlib.sha256(f"{system}::{prompt}::{max_tokens}".encode()).hexdigest()
-r = db1("SELECT response, created_at FROM ai_cache WHERE hash=?", (h,))
-if r and time.time() - r["created_at"] < AI_CACHE_TTL:
-return r["response"]
-client = _groq_client()
-if not client: return "⚠️ AI در دسترس نیست"
-try:
-msgs = []
-if system: msgs.append({"role": "system", "content": system})
-msgs.append({"role": "user", "content": prompt})
-resp = client.chat.completions.create(
-model=GROQ_MODEL, messages=msgs,
-temperature=temperature, max_tokens=max_tokens,
-)
-out = resp.choices[0].message.content
-db("REPLACE INTO ai_cache(hash,response,created_at) VALUES (?,?,?)", (h, out, time.time()))
-return out
-except Exception as e:
-logger.warning(f"ai_ask: {e}")
-return "⚠️ خطا در AI"
-
-def ai_stream(chat_id, msg_id, prompt, system=None, max_tokens=800, min_update=0.6):
-"""Stream AI response by editing message. Returns final text."""
-client = _groq_client()
-if not client:
-try: bot.edit_message_text("⚠️ AI در دسترس نیست", chat_id, msg_id)
-except: pass
-return "⚠️ AI در دسترس نیست"
-msgs = []
-if system: msgs.append({"role": "system", "content": system})
-msgs.append({"role": "user", "content": prompt})
-try:
-stream = client.chat.completions.create(
-model=GROQ_MODEL, messages=msgs,
-temperature=0.7, max_tokens=max_tokens, stream=True,
-)
-buf = ""
-last_edit = 0
-for chunk in stream:
-delta = chunk.choices[0].delta.content or ""
-if not delta: continue
-buf += delta
-if time.time() - last_edit > min_update:
-try:
-bot.edit_message_text(buf + " ✍️", chat_id, msg_id)
-except: pass
-last_edit = time.time()
-try: bot.edit_message_text(buf or "—", chat_id, msg_id)
-except: pass
-return buf
-except Exception as e:
-logger.warning(f"ai_stream: {e}")
-try: bot.edit_message_text("⚠️ خطای streaming", chat_id, msg_id)
-except: pass
-return ""
-
-─── Memory (context compression) ────────────────────────────────────
-
-def mem_add(uid, kind, content):
-tokens = len(content.split())
-db("INSERT INTO memory(user_id,kind,content,tokens,created_at) VALUES (?,?,?,?,?)",
-(uid, kind, content[:4000], tokens, datetime.now().isoformat()))
-
-def mem_recent(uid, limit=8):
-rows = db("SELECT kind,content FROM memory WHERE user_id=? ORDER BY id DESC LIMIT ?", (uid, limit))
-return "\n".join(f"[{r['kind']}] {r['content']}" for r in reversed(rows))
-
-def mem_compress(uid, max_tokens=500):
-"""Summarize old memory when too big."""
-total = db1("SELECT SUM(tokens) s FROM memory WHERE user_id=?", (uid,))
-if not total or (total["s"] or 0) < max_tokens: return
-rows = db("SELECT id,content FROM memory WHERE user_id=? ORDER BY id ASC LIMIT 20", (uid,))
-if not rows: return
-text = "\n".join(r["content"] for r in rows)
-summary = ai_ask(f"این مکالمه رو در ۳ خط خلاصه کن:\n{text}", max_tokens=150)
-ids = [r["id"] for r in rows]
-if summary and not summary.startswith("⚠️"):
-db(f"DELETE FROM memory WHERE id IN ({','.join('?'*len(ids))})", ids)
-db("INSERT INTO memory(user_id,kind,content,tokens,created_at) VALUES (?,?,?,?,?)",
-(uid, "summary", summary[:1000], len(summary.split()), datetime.now().isoformat()))
-
-def ai_chat(uid, chat_id, text, max_tokens=350):
-"""AI chat with memory + history."""
-hist = db("SELECT role,content FROM msg_history WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,))
-hist = list(reversed(hist))
-mem = mem_recent(uid, 5)
-sys_prompt = f"تو {OWNER} هستی، فارسی کوتاه و صمیمی. نقطه نذار، ✨ بذار. آخر پیام ✨"
-if mem: sys_prompt += f"\n\nحافظه:\n{mem}"
-client = _groq_client()
-if not client: return None
-msgs = [{"role": "system", "content": sys_prompt}]
-msgs += [{"role": h["role"], "content": h["content"]} for h in hist]
-msgs.append({"role": "user", "content": text})
-try:
-resp = client.chat.completions.create(model=GROQ_MODEL, messages=msgs, temperature=0.85, max_tokens=max_tokens)
-ans = resp.choices[0].message.content
-db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, chat_id, "user", text[:4000], datetime.now().isoformat()))
-db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, chat_id, "assistant", ans[:4000], datetime.now().isoformat()))
-mem_add(uid, "u", text[:200])
-mem_add(uid, "a", ans[:200])
-return ans
-except Exception as e:
-logger.warning(f"ai_chat: {e}")
-return None
-
-─── FAQ / Away ───────────────────────────────────────────────────────
+def ai_chat(uid, cid, text, max_tokens=350):
+    hist = list(reversed(db("SELECT role,content FROM msg_history WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,))))
+    mem = "\n".join(f"[{r['kind']}] {r['content']}" for r in reversed(db("SELECT kind,content FROM memory WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,))))
+    base = db_get("ai_system_prompt", f"تو {OWNER} هستی، فارسی کوتاه و صمیمی. نقطه نذار، ✨ بذار. آخر پیام ✨")
+    sys_p = base + (f"\n\nحافظه:\n{mem}" if mem else "")
+    full = ("تاریخچه:\n" + "\n".join(f"{h['role']}: {h['content']}" for h in hist) + f"\n\nپیام: {text}") if hist else text
+    ans = ai_ask(full, system=sys_p, max_tokens=max_tokens, temp=0.85)
+    if ans:
+        db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "user", text[:4000], datetime.now().isoformat()))
+        db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "assistant", ans[:4000], datetime.now().isoformat()))
+        db("INSERT INTO memory(user_id,kind,content,created_at) VALUES (?,?,?,?)", (uid, "u", text[:200], datetime.now().isoformat()))
+        db("INSERT INTO memory(user_id,kind,content,created_at) VALUES (?,?,?,?)", (uid, "a", ans[:200], datetime.now().isoformat()))
+    return ans
 
 def faq_match(text):
-low = (text or "").lower()
-for r in db("SELECT keyword,answer FROM faqs ORDER BY hits DESC"):
-if r["keyword"].lower() in low:
-db("UPDATE faqs SET hits=hits+1 WHERE keyword=?", (r["keyword"],))
-return r["answer"]
-return None
+    low = (text or "").lower()
+    for r in db("SELECT keyword,answer FROM faqs ORDER BY hits DESC"):
+        if r["keyword"].lower() in low:
+            db("UPDATE faqs SET hits=hits+1 WHERE keyword=?", (r["keyword"],))
+            return r["answer"]
+    return None
 
-═══════════════════════════════════════════════════════════════════════════
+def transcribe_voice(file_data):
+    if not Groq or not os.environ.get("GROQ_API_KEY"):
+        return None
+    try:
+        client = Groq(api_key=os.environ.get("GROQ_API_KEY") or cfg("GROQ_API_KEY",""))
+        r = client.audio.transcriptions.create(
+            file=("voice.ogg", file_data),
+            model="whisper-large-v3", language="fa",
+        )
+        return r.text
+    except Exception as e:
+        logger.warning(f"transcribe: {e}"); return None
 
-SELF ENGINE — Embedded, Multi-account ready, Anti-deletion
-
-═══════════════════════════════════════════════════════════════════════════
-
+# ═══ SELF ENGINE ═══
 class FloodGate:
-def init(self, per_min=18, cap=900):
-self.per_min = per_min
-self.cap = cap
-self.tokens = float(per_min)
-self.last = time.monotonic()
-self.trip_until = 0.0
-self.lock = asyncio.Lock() if TELETHON_OK else None
-async def acquire(self, cost=1.0):
-if not self.lock: return
-async with self.lock:
-now = time.monotonic()
-if now < self.trip_until:
-await asyncio.sleep(self.trip_until - now)
-now = time.monotonic()
-elapsed = now - self.last
-self.last = now
-self.tokens = min(self.per_min, self.tokens + elapsed * (self.per_min / 60.0))
-if self.tokens < cost:
-await asyncio.sleep((cost - self.tokens) * (60.0 / self.per_min))
-self.tokens = 0
-self.last = time.monotonic()
-else:
-self.tokens -= cost
-def trip(self, s): self.trip_until = max(self.trip_until, time.monotonic() + min(s, self.cap))
+    def __init__(self, pm=18, cap=900):
+        self.pm, self.cap = pm, cap
+        self.tk, self.last, self.trip_until = float(pm), time.monotonic(), 0.0
+        self.lock = asyncio.Lock() if TELETHON_OK else None
+    async def acquire(self, cost=1.0):
+        if not self.lock: return
+        async with self.lock:
+            now = time.monotonic()
+            if now < self.trip_until:
+                await asyncio.sleep(self.trip_until - now); now = time.monotonic()
+            self.tk = min(self.pm, self.tk + (now - self.last) * (self.pm / 60.0)); self.last = now
+            if self.tk < cost:
+                await asyncio.sleep((cost - self.tk) * (60.0 / self.pm)); self.tk = 0; self.last = time.monotonic()
+            else: self.tk -= cost
+    def trip(self, s): self.trip_until = max(self.trip_until, time.monotonic() + min(s, self.cap))
 
-def self_cfg(k, d=None):
-r = db1("SELECT value FROM cfg WHERE key=?", (k,), path=SELF_DB_PATH)
-return r["value"] if r else d
-
-def self_set(k, v):
-db("REPLACE INTO cfg(key,value) VALUES (?,?)", (k, str(v)), path=SELF_DB_PATH)
+def self_k(k, d=None):
+    r = db1("SELECT value FROM cfg WHERE key=?", (k,), path=SELF_DB); return r["value"] if r else d
+def self_set(k, v): db("REPLACE INTO cfg(key,value) VALUES (?,?)", (k, str(v)), path=SELF_DB)
 
 class SelfEngine:
-def init(self):
-self.client = None
-self.loop = None
-self.ready = False
-self.me = None
-self.gate = FloodGate()
-self.pending = {}
-self.stats = {"recv": 0, "repl": 0, "err": 0, "blocked": 0, "deleted": 0, "saved": 0}
-self.anti_del_cache = {}
-self.start()
-
-def start(self):  
-    if not TELETHON_OK:  
-        logger.warning("Telethon not installed — self disabled")  
-        return  
-    threading.Thread(target=self._run, daemon=True, name="SelfEngine").start()  
-
-def _run(self):  
-    self.loop = asyncio.new_event_loop()  
-    asyncio.set_event_loop(self.loop)  
-    try:  
-        self.loop.run_until_complete(self._boot())  
-        self.loop.create_task(self._scheduler_loop())  
-        self.loop.run_forever()  
-    except Exception as e:  
-        logger.error(f"self loop: {e}")  
-
-async def _boot(self):  
-    sess = self_cfg("session")  
-    if not sess: return  
-    api_id = cfg("SELF_API_ID", "")  
-    api_hash = cfg("SELF_API_HASH", "")  
-    if not api_id or not api_hash:  
-        logger.warning("self: no API creds"); return  
-    try:  
-        await self._connect(sess, int(api_id), api_hash)  
-    except Exception as e:  
-        logger.error(f"self boot: {e}")  
-
-async def _connect(self, sess, api_id, api_hash):  
-    self.client = TelegramClient(StringSession(sess), api_id, api_hash,  
-                                 flood_sleep_threshold=60, device_model="ELITE-BOT")  
-    await self.client.connect()  
-    if not await self.client.is_user_authorized(): raise RuntimeError("unauthorized")  
-    self.me = await self.client.get_me()  
-    self_set("session", self.client.session.save())  
-    # Session fingerprint  
-    try:  
-        fp = f"{self.me.id}"  
-        r = db1("SELECT * FROM sessions_fp WHERE fp=?", (fp,), path=SELF_DB_PATH)  
-        if not r:  
-            db("INSERT INTO sessions_fp(fp,ip,device,first_seen,last_seen) VALUES (?,?,?,?,?)",  
-               (fp, "—", "init", datetime.now().isoformat(), datetime.now().isoformat()),  
-               path=SELF_DB_PATH)  
-    except: pass  
-    self.client.add_event_handler(self._on_new, events.NewMessage(incoming=True))  
-    try:  
-        self.client.add_event_handler(self._on_delete, events.MessageDeleted())  
-    except Exception: pass  
-    self.ready = True  
-    logger.info(f"🧿 self @{getattr(self.me, 'username', self.me.id)} ready")  
-
-async def login(self, phone, aid):  
-    api_id = cfg("SELF_API_ID", "")  
-    api_hash = cfg("SELF_API_HASH", "")  
-    if not api_id or not api_hash:  
-        return "❌ SELF_API_ID/HASH تنظیم نشده", False  
-    try:  
-        if self.client and self.client.is_connected():  
-            await self.client.disconnect()  
-    except: pass  
-    client = TelegramClient(StringSession(""), int(api_id), api_hash, flood_sleep_threshold=60)  
-    try:  
-        await client.connect()  
-        sent = await client.send_code_request(phone)  
-        code = await self._ask(aid, "📲 کد ورود تلگرام را بفرست:")  
-        if not code: return "❌ کد دریافت نشد", False  
-        try:  
-            await client.sign_in(phone=phone, code=code.strip(), phone_code_hash=sent.phone_code_hash)  
-        except tl_errors.SessionPasswordNeededError:  
-            pwd = await self._ask(aid, "🔐 رمز 2FA:")  
-            await client.sign_in(password=(pwd or "").strip())  
-        self.client = client  
-        self.me = await client.get_me()  
-        self_set("session", client.session.save())  
-        client.add_event_handler(self._on_new, events.NewMessage(incoming=True))  
-        try:  
-            client.add_event_handler(self._on_delete, events.MessageDeleted())  
-        except: pass  
-        self.ready = True  
-        return f"✅ سلف فعال — @{getattr(self.me, 'username', self.me.id)}", True  
-    except tl_errors.PhoneCodeInvalidError:  
-        return "❌ کد اشتباه", False  
-    except tl_errors.FloodWaitError as e:  
-        return f"⏳ تلگرام {e.seconds} ثانیه صبر می‌خواد", False  
-    except Exception as e:  
-        return f"❌ {e}", False  
-
-async def _ask(self, aid, prompt, timeout=180):  
-    fut = self.loop.create_future()  
-    self.pending[aid] = fut  
-    try:  
-        bot.send_message(aid, prompt)  
-        return await asyncio.wait_for(fut, timeout=timeout)  
-    except asyncio.TimeoutError: return None  
-    finally: self.pending.pop(aid, None)  
-
-def feed(self, aid, text):  
-    fut = self.pending.get(aid)  
-    if not fut or not self.loop: return False  
-    self.loop.call_soon_threadsafe(lambda: (not fut.done()) and fut.set_result(text))  
-    return True  
-
-def submit(self, coro):  
-    return asyncio.run_coroutine_threadsafe(coro, self.loop) if self.loop else None  
-
-def _adapt_delay(self, peer_id):  
-    r = db1("SELECT optimal_delay FROM peer_rate WHERE peer_id=?", (peer_id,), path=SELF_DB_PATH)  
-    if not r: return random.uniform(0.8, 2.2)  
-    base = r["optimal_delay"] or 1.5  
-    return max(0.5, min(6.0, random.uniform(base * 0.7, base * 1.4)))  
-
-def _record_flood(self, peer_id):  
-    r = db1("SELECT * FROM peer_rate WHERE peer_id=?", (peer_id,), path=SELF_DB_PATH)  
-    if r:  
-        new_delay = min(10.0, (r["optimal_delay"] or 1.5) * 1.5)  
-        db("UPDATE peer_rate SET flood_hits=flood_hits+1, optimal_delay=?, last_updated=? WHERE peer_id=?",  
-           (new_delay, datetime.now().isoformat(), peer_id), path=SELF_DB_PATH)  
-    else:  
-        db("INSERT INTO peer_rate(peer_id,flood_hits,optimal_delay,last_updated) VALUES (?,?,?,?)",  
-           (peer_id, 1, 3.0, datetime.now().isoformat()), path=SELF_DB_PATH)  
-
-def _record_success(self, peer_id):  
-    r = db1("SELECT * FROM peer_rate WHERE peer_id=?", (peer_id,), path=SELF_DB_PATH)  
-    if r:  
-        new_delay = max(0.6, (r["optimal_delay"] or 1.5) * 0.95)  
-        db("UPDATE peer_rate SET successes=successes+1, optimal_delay=?, last_updated=? WHERE peer_id=?",  
-           (new_delay, datetime.now().isoformat(), peer_id), path=SELF_DB_PATH)  
-
-async def _send(self, peer, text, reply=None):  
-    if not self.client: return  
-    await self.gate.acquire()  
-    await asyncio.sleep(self._adapt_delay(peer if isinstance(peer, int) else 0))  
-    try:  
-        try:  
-            async with self.client.action(peer, "typing"):  
-                await asyncio.sleep(min(2.0, max(0.4, len(text)/55)))  
-        except: pass  
-        r = await self.client.send_message(peer, text, reply_to=reply, parse_mode="md")  
-        self._record_success(peer if isinstance(peer, int) else 0)  
-        return r  
-    except tl_errors.FloodWaitError as e:  
-        self.gate.trip(e.seconds)  
-        self._record_flood(peer if isinstance(peer, int) else 0)  
-        self.stats["err"] += 1  
-    except tl_errors.PeerFloodError:  
-        self.gate.trip(300)  
-        self.stats["err"] += 1  
-    except Exception as e:  
-        self.stats["err"] += 1  
-
-async def _on_new(self, event):  
-    try:  
-        if self_cfg("enabled", "1") != "1": return  
-        sender = await event.get_sender()  
-        if not sender or not hasattr(sender, "id"): return  
-        if self.me and sender.id == self.me.id: return  
-        self.stats["recv"] += 1  
-        text = event.raw_text or ""  
-
-        if db1("SELECT 1 FROM enemies WHERE user_id=?", (sender.id,), path=SELF_DB_PATH):  
-            if self_cfg("shield", "1") == "1":  
-                self.stats["blocked"] += 1  
-                if event.is_private:  
-                    try: await self.client.block_user(sender.id)  
-                    except: pass  
-                elif event.is_group:  
-                    try: await event.delete()  
-                    except: pass  
-            return  
-
-        if db1("SELECT 1 FROM mutes WHERE user_id=?", (sender.id,), path=SELF_DB_PATH):  
-            try: await event.delete()  
-            except: pass  
-            return  
-
-        # Save content (realm)  
-        if self_cfg("save_enabled") == "1" and event.message:  
-            for sc in db("SELECT chat_id FROM saved_chats", path=SELF_DB_PATH):  
-                try:  
-                    await self.client.forward_messages(int(sc["chat_id"]), event.message)  
-                    self.stats["saved"] += 1  
-                except: pass  
-
-        # AFK  
-        afk = self_cfg("afk")  
-        if afk and event.is_private:  
-            await self._send(event.chat_id, afk, event.id); return  
-
-        # Rules (per-chat OR global)  
-        rules = db("SELECT * FROM rules WHERE enabled=1 AND (chat_id=0 OR chat_id=?) ORDER BY priority DESC",  
-                   (event.chat_id,), path=SELF_DB_PATH)  
-        for r in rules:  
-            hit = False  
-            try:  
-                if r["match_type"] == "exact": hit = text.lower().strip() == r["pattern"].lower().strip()  
-                elif r["match_type"] == "regex": hit = re.search(r["pattern"], text, re.I) is not None  
-                elif r["match_type"] == "startswith": hit = text.lower().startswith(r["pattern"].lower())  
-                else: hit = r["pattern"].lower() in text.lower()  
-            except: pass  
-            if hit:  
-                await self._send(event.chat_id, r["reply"], event.id)  
-                db("UPDATE rules SET hits=hits+1 WHERE id=?", (r["id"],), path=SELF_DB_PATH)  
-                self.stats["repl"] += 1  
-                return  
-
-        # AI fallback with per-peer style learning  
-        if self_cfg("ai_fallback", "1") == "1" and event.is_private and text.strip():  
-            ck = f"ai_cd:{sender.id}"  
-            last = float(self_cfg(ck, "0") or 0)  
-            if time.time() - last > 25:  
-                self_set(ck, time.time())  
-                style = self._load_style()  
-                try:  
-                    c = _groq_client()  
-                    if c:  
-                        sys_m = f"تو {OWNER} هستی، فارسی کوتاه، دوستانه، بدون نقطه، با ✨ در آخر."  
-                        if style: sys_m += f"\nسبک نگارش (کلمات پرتکرار): {style}"  
-                        resp = c.chat.completions.create(  
-                            model=GROQ_MODEL,  
-                            messages=[{"role": "system", "content": sys_m},  
-                                      {"role": "user", "content": text}],  
-                            temperature=0.9, max_tokens=180,  
-                        )  
-                        ans = resp.choices[0].message.content  
-                        if ans:  
-                            await self._send(event.chat_id, ans, event.id)  
-                            self.stats["repl"] += 1  
-                except: pass  
-    except Exception as e:  
-        logger.error(f"on_new: {e}")  
-
-async def _on_delete(self, event):  
-    """Save deleted messages for cache."""  
-    try:  
-        for mid in (event.deleted_ids or []):  
-            key = f"{event.chat_id}:{mid}"  
-            if key in self.anti_del_cache:  
-                cached = self.anti_del_cache[key]  
-                db("INSERT INTO deleted_msgs(chat_id,sender_id,sender_name,text,media_type,saved_at) VALUES (?,?,?,?,?,?)",  
-                   (cached["chat"], cached["sender"], cached["name"], cached["text"], cached.get("media", ""),  
-                    datetime.now().isoformat()), path=SELF_DB_PATH)  
-                self.anti_del_cache.pop(key, None)  
-    except Exception: pass  
-
-def _load_style(self):  
-    rows = db("SELECT word FROM style_profile ORDER BY count DESC LIMIT 10", path=SELF_DB_PATH)  
-    return ", ".join(r["word"] for r in rows) if rows else ""  
-
-def learn_style(self, text):  
-    """Extract word frequencies from owner's messages."""  
-    if not text: return  
-    words = re.findall(r'\w{4,}', text.lower())[:30]  
-    for w in set(words):  
-        try:  
-            db("INSERT INTO style_profile(word,count,last_used) VALUES (?,1,?) ON CONFLICT(word) DO UPDATE SET count=count+1, last_used=excluded.last_used",  
-               (w, datetime.now().isoformat()), path=SELF_DB_PATH)  
-        except: pass  
-
-async def _scheduler_loop(self):  
-    while True:  
-        try:  
-            now = datetime.now().isoformat()  
-            for r in db("SELECT * FROM schedules WHERE enabled=1 AND run_at<=?", (now,), path=SELF_DB_PATH):  
-                await self._send(int(r["chat_id"]), r["text"])  
-                rep = (r["repeat"] or "none").lower()  
-                if rep == "daily":  
-                    nxt = (datetime.fromisoformat(r["run_at"]) + timedelta(days=1)).isoformat()  
-                    db("UPDATE schedules SET run_at=? WHERE id=?", (nxt, r["id"]), path=SELF_DB_PATH)  
-                elif rep == "weekly":  
-                    nxt = (datetime.fromisoformat(r["run_at"]) + timedelta(weeks=1)).isoformat()  
-                    db("UPDATE schedules SET run_at=? WHERE id=?", (nxt, r["id"]), path=SELF_DB_PATH)  
-                else:  
-                    db("UPDATE schedules SET enabled=0 WHERE id=?", (r["id"],), path=SELF_DB_PATH)  
-        except Exception as e:  
-            logger.warning(f"sched: {e}")  
-        await asyncio.sleep(20)  
-
-# Panel methods  
-def status(self):  
-    return {  
-        "ready": self.ready,  
-        "enabled": self_cfg("enabled", "1") == "1",  
-        "me": getattr(self.me, "username", None) if self.me else None,  
-        "has_session": bool(self_cfg("session")),  
-        "stats": dict(self.stats),  
-        "rules": len(db("SELECT id FROM rules", path=SELF_DB_PATH)),  
-        "enemies": len(db("SELECT user_id FROM enemies", path=SELF_DB_PATH)),  
-        "mutes": len(db("SELECT user_id FROM mutes", path=SELF_DB_PATH)),  
-    }  
-
-def panel_send(self, chat_id, text):  
-    return self.submit(self._send(chat_id, text)) if self.loop else None  
-
-def panel_sessions(self, chat_id):  
-    async def _go():  
-        try:  
-            res = await self.client(tl_functions.account.GetAuthorizationsRequest())  
-            out = "🔐 **نشست‌های فعال:**\n\n"  
-            for a in res.authorizations[:10]:  
-                out += f"• {a.device_model} | {a.platform} | {a.country} | {a.ip}\n"  
-            await self._send(chat_id, out[:3500])  
-        except Exception as e:  
-            await self._send(chat_id, f"❌ {e}")  
-    return self.submit(_go())  
-
-def panel_spam(self, chat_id, n, text):  
-    async def _go():  
-        for _ in range(min(int(n), 8)):  
-            await self._send(chat_id, text)  
-    return self.submit(_go())
+    def __init__(self):
+        self.client, self.loop, self.ready, self.me = None, None, False, None
+        self.gate = FloodGate(); self.pending = {}
+        self.stats = {"recv":0,"repl":0,"err":0,"blocked":0,"deleted":0}
+        if TELETHON_OK: threading.Thread(target=self._run, daemon=True).start()
+    def _run(self):
+        self.loop = asyncio.new_event_loop(); asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self._boot()); self.loop.run_forever()
+        except Exception as e: logger.error(f"self: {e}")
+    async def _boot(self):
+        sess = self_k("session")
+        if not sess: return
+        aid, ah = cfg("SELF_API_ID",""), cfg("SELF_API_HASH","")
+        if not aid or not ah: return
+        try:
+            self.client = TelegramClient(StringSession(sess), int(aid), ah, flood_sleep_threshold=60, device_model="ELITE")
+            await self.client.connect()
+            if not await self.client.is_user_authorized(): raise RuntimeError("unauth")
+            self.me = await self.client.get_me()
+            self_set("session", self.client.session.save())
+            self.client.add_event_handler(self._on_new, events.NewMessage(incoming=True))
+            self.ready = True
+            logger.info(f"🧿 self @{getattr(self.me,'username',self.me.id)}")
+        except Exception as e: logger.error(f"self boot: {e}")
+    async def login(self, phone, aid):
+        api_id, api_hash = cfg("SELF_API_ID",""), cfg("SELF_API_HASH","")
+        if not api_id or not api_hash: return "❌ SELF_API_ID/HASH تنظیم نشده", False
+        try:
+            if self.client and self.client.is_connected(): await self.client.disconnect()
+        except: pass
+        cl = TelegramClient(StringSession(""), int(api_id), api_hash, flood_sleep_threshold=60)
+        try:
+            await cl.connect()
+            sent = await cl.send_code_request(phone)
+            code = await self._ask(aid, "📲 کد ورود:")
+            if not code: return "❌ کد دریافت نشد", False
+            try: await cl.sign_in(phone=phone, code=code.strip(), phone_code_hash=sent.phone_code_hash)
+            except tlerr.SessionPasswordNeededError:
+                pwd = await self._ask(aid, "🔐 رمز 2FA:")
+                await cl.sign_in(password=(pwd or "").strip())
+            self.client, self.me = cl, await cl.get_me()
+            self_set("session", cl.session.save())
+            cl.add_event_handler(self._on_new, events.NewMessage(incoming=True))
+            self.ready = True
+            return f"✅ @{getattr(self.me,'username',self.me.id)}", True
+        except tlerr.PhoneCodeInvalidError: return "❌ کد اشتباه", False
+        except tlerr.FloodWaitError as e: return f"⏳ {e.seconds}s", False
+        except Exception as e: return f"❌ {e}", False
+    async def _ask(self, aid, prompt, timeout=180):
+        fut = self.loop.create_future(); self.pending[aid] = fut
+        try:
+            bot.send_message(aid, prompt); return await asyncio.wait_for(fut, timeout=timeout)
+        except asyncio.TimeoutError: return None
+        finally: self.pending.pop(aid, None)
+    def feed(self, aid, text):
+        fut = self.pending.get(aid)
+        if not fut or not self.loop: return False
+        self.loop.call_soon_threadsafe(lambda: (not fut.done()) and fut.set_result(text)); return True
+    def submit(self, coro): return asyncio.run_coroutine_threadsafe(coro, self.loop) if self.loop else None
+    async def _send(self, peer, text, reply=None):
+        if not self.client: return
+        await self.gate.acquire()
+        try:
+            async with self.client.action(peer, "typing"): await asyncio.sleep(min(2.0, max(0.4, len(text)/55)))
+            await self.client.send_message(peer, text, reply_to=reply, parse_mode="md")
+        except tlerr.FloodWaitError as e: self.gate.trip(e.seconds); self.stats["err"] += 1
+        except: self.stats["err"] += 1
+    async def _on_new(self, event):
+        try:
+            if self_k("enabled","1") != "1": return
+            sender = await event.get_sender()
+            if not sender or not hasattr(sender,"id") or (self.me and sender.id == self.me.id): return
+            self.stats["recv"] += 1; text = event.raw_text or ""
+            if db1("SELECT 1 FROM enemies WHERE user_id=?", (sender.id,), path=SELF_DB):
+                if self_k("shield","1") == "1":
+                    self.stats["blocked"] += 1
+                    if event.is_private:
+                        try: await self.client.block_user(sender.id)
+                        except: pass
+                    elif event.is_group:
+                        try: await event.delete()
+                        except: pass
+                return
+            if db1("SELECT 1 FROM mutes WHERE user_id=?", (sender.id,), path=SELF_DB):
+                try: await event.delete()
+                except: pass
+                return
+            afk = self_k("afk")
+            if afk and event.is_private: await self._send(event.chat_id, afk, event.id); return
+            for r in db("SELECT * FROM rules WHERE enabled=1 AND (chat_id=0 OR chat_id=?) ORDER BY priority DESC", (event.chat_id,), path=SELF_DB):
+                hit = False
+                try:
+                    if r["match_type"] == "exact": hit = text.lower().strip() == r["pattern"].lower().strip()
+                    elif r["match_type"] == "regex": hit = re.search(r["pattern"], text, re.I) is not None
+                    elif r["match_type"] == "startswith": hit = text.lower().startswith(r["pattern"].lower())
+                    else: hit = r["pattern"].lower() in text.lower()
+                except: pass
+                if hit:
+                    await self._send(event.chat_id, r["reply"], event.id)
+                    db("UPDATE rules SET hits=hits+1 WHERE id=?", (r["id"],), path=SELF_DB)
+                    self.stats["repl"] += 1; return
+            if self_k("ai_fallback","1") == "1" and event.is_private and text.strip():
+                ck = f"ai_cd:{sender.id}"
+                if time.time() - float(self_k(ck, "0") or 0) > 25:
+                    self_set(ck, time.time())
+                    try:
+                        ans = ai_chat(sender.id, event.chat_id, text, 180)
+                        if ans: await self._send(event.chat_id, ans, event.id); self.stats["repl"] += 1
+                    except: pass
+        except Exception as e: logger.error(f"on_new: {e}")
+    def status(self):
+        return {"ready": self.ready, "enabled": self_k("enabled","1")=="1",
+                "me": getattr(self.me,"username",None) if self.me else None,
+                "has_session": bool(self_k("session")),
+                "stats": dict(self.stats),
+                "rules": len(db("SELECT id FROM rules", path=SELF_DB)),
+                "enemies": len(db("SELECT user_id FROM enemies", path=SELF_DB)),
+                "mutes": len(db("SELECT user_id FROM mutes", path=SELF_DB))}
+    def panel_sessions(self, chat_id):
+        async def _go():
+            try:
+                res = await self.client(tlfn.account.GetAuthorizationsRequest())
+                out = "🔐 **نشست‌های فعال:**\n\n"
+                for a in res.authorizations[:10]: out += f"• {a.device_model} | {a.platform} | {a.country} | {a.ip}\n"
+                await self._send(chat_id, out[:3500])
+            except Exception as e: await self._send(chat_id, f"❌ {e}")
+        return self.submit(_go())
 
 SELF = SelfEngine()
 
-═══════════════════════════════════════════════════════════════════════════
-
-BUSINESS BOT (recursion-safe patched process_new_updates)
-
-═══════════════════════════════════════════════════════════════════════════
-
-BIZ_CONNS = {}
-
-def biz_on(): return db_get("business_enabled", "1") == "1"
-
-def biz_send(bc_id, chat_id, text, reply=None):
+# ═══ BOT ═══
+bot = telebot.TeleBot(TOKEN, parse_mode=None)
 try:
-return bot.api.send_message(
-chat_id=chat_id, text=text,
-business_connection_id=bc_id,
-reply_to_message_id=reply, allow_sending_without_reply=True,
-)
-except Exception as e:
-logger.warning(f"biz_send: {e}")
-
-def biz_handle_conn(bc):
-try:
-BIZ_CONNS[bc.id] = {"uid": bc.user.id, "un": bc.user.username, "enabled": getattr(bc, "is_enabled", True)}
-logger.info(f"💼 business @{bc.user.username}")
-for a in ADMINS[:1]:
-try: bot.send_message(a, f"💼 Business connected: @{bc.user.username}")
-except: pass
+    _me = bot.get_me(); BOT_USERNAME, BOT_ID = _me.username, _me.id
 except: pass
 
-def biz_handle_msg(m):
-if not biz_on(): return
-bc_id = getattr(m, "business_connection_id", None)
-if not bc_id or not m.text: return
-if is_banned(m.from_user.id): return
-faq = faq_match(m.text)
-if faq:
-biz_send(bc_id, m.chat.id, faq, m.message_id); return
-away = db_get("away")
-if away:
-biz_send(bc_id, m.chat.id, away, m.message_id); return
-ans = ai_chat(m.from_user.id, m.chat.id, m.text, 200)
-if ans: biz_send(bc_id, m.chat.id, ans, m.message_id)
+BIZ = {}
 
-_orig_process = bot.process_new_updates
+def biz_on(): return db_get("business_enabled","1") == "1"
+def biz_send(bc_id, cid, text, rid=None):
+    try: bot.api.send_message(chat_id=cid, text=text, business_connection_id=bc_id, reply_to_message_id=rid, allow_sending_without_reply=True)
+    except Exception as e: logger.warning(f"biz: {e}")
+def biz_conn(bc):
+    try: BIZ[bc.id] = {"uid": bc.user.id, "un": bc.user.username, "on": getattr(bc, "is_enabled", True)}
+    except: pass
+def biz_msg(m):
+    if not biz_on(): return
+    bc = getattr(m, "business_connection_id", None)
+    if not bc or not m.text or banned(m.from_user.id): return
+    faq = faq_match(m.text)
+    if faq: biz_send(bc, m.chat.id, faq, m.message_id); return
+    away = db_get("away")
+    if away: biz_send(bc, m.chat.id, away, m.message_id); return
+    ans = ai_chat(m.from_user.id, m.chat.id, m.text, 200)
+    if ans: biz_send(bc, m.chat.id, ans, m.message_id)
 
-def _patched_process(updates):
-regular = []
-for u in updates:
-try:
-bc = getattr(u, "business_connection", None)
-if bc:
-biz_handle_conn(bc); continue
-bm = getattr(u, "business_message", None)
-if bm:
-biz_handle_msg(bm); continue
-regular.append(u)
-except Exception as e:
-logger.warning(f"biz intercept: {e}")
-regular.append(u)
-if regular:
-_orig_process(regular)
+_orig_p = bot.process_new_updates
+def _patched(updates):
+    reg = []
+    for u in updates:
+        try:
+            bc = getattr(u, "business_connection", None)
+            if bc: biz_conn(bc); continue
+            bm = getattr(u, "business_message", None)
+            if bm: biz_msg(bm); continue
+            reg.append(u)
+        except Exception as e: logger.warning(f"biz intercept: {e}"); reg.append(u)
+    if reg: _orig_p(reg)
+bot.process_new_updates = _patched
 
-bot.process_new_updates = _patched_process
-logger.info("✅ business interceptor installed")
+# ═══ UTILS ═══
+def reg(m): db("REPLACE INTO users(chat_id,username,first_name,last_active) VALUES (?,?,?,?)", (m.chat.id, m.from_user.username or "", m.from_user.first_name or "", datetime.now().isoformat()))
+def is_admin(uid): return uid in ADMINS
+def banned(uid):
+    r = db1("SELECT until FROM bans WHERE user_id=?", (uid,))
+    if not r: return False
+    if r["until"] and r["until"] < datetime.now().isoformat(): db("DELETE FROM bans WHERE user_id=?", (uid,)); return False
+    return True
+def rate_ok(uid, action="d", cd=1.5):
+    if is_admin(uid): return True
+    r = db1("SELECT last_ts FROM rate_limits WHERE user_id=? AND action=?", (uid, action))
+    if r and time.time() - r["last_ts"] < cd: return False
+    db("REPLACE INTO rate_limits(user_id,action,last_ts) VALUES (?,?,?)", (uid, action, time.time())); return True
+def clean_t(t):
+    t = (t or "").strip()
+    for p in ("https://","http://","ftp://"):
+        if t.lower().startswith(p): t = t[len(p):]
+    return t.split("/")[0].split(":")[0]
+def hb(n):
+    for u in ("B","KB","MB","GB"):
+        if n < 1024: return f"{n:.1f}{u}"
+        n /= 1024
+    return f"{n:.1f}TB"
+def ht(s):
+    s = int(s); d,r = divmod(s,86400); h,r = divmod(r,3600); m,_ = divmod(r,60)
+    return " ".join(x for x in (f"{d}d" if d else "", f"{h}h" if h else "", f"{m}m" if m else "") if x) or "0m"
+def log_act(uid, act, det=""):
+    try: db("INSERT INTO analytics(user_id,action,detail,at) VALUES (?,?,?,?)", (uid, act, det[:200], datetime.now().isoformat()))
+    except: pass
 
-═══════════════════════════════════════════════════════════════════════════
-
-PLUGIN LOADER — drop .py files with def register(bot) in data/plugins/
-
-═══════════════════════════════════════════════════════════════════════════
-
-def load_plugins():
-if not os.path.isdir(PLUGINS_DIR): return
-for fn in os.listdir(PLUGINS_DIR):
-if not fn.endswith(".py") or fn.startswith("_"): continue
-path = os.path.join(PLUGINS_DIR, fn)
-try:
-spec = importlib.util.spec_from_file_location(fn[:-3], path)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-if hasattr(mod, "register"):
-mod.register(bot, db, ai_ask)
-logger.info(f"🔌 plugin: {fn}")
-except Exception as e:
-logger.warning(f"plugin {fn}: {e}")
-
-═══════════════════════════════════════════════════════════════════════════
-
-PENTEST TOOLS
-
-═══════════════════════════════════════════════════════════════════════════
-
-def p_whois(t):
-if not whois: return "❌ whois نصب نیست"
-try:
-w = whois.whois(t)
-ns = ", ".join(w.name_servers[:5]) if w.name_servers else "—"
-return f"🌐 Whois {t}\nRegistrar: {w.registrar or '—'}\nCreated: {w.creation_date}\nExpires: {w.expiration_date}\nNS: {ns}"
-except Exception as e: return f"❌ {e}"
-
-def p_dns(t):
-if not dns: return "❌ dnspython نصب نیست"
-out = []
-for rec in ("A", "AAAA", "MX", "NS", "TXT", "CNAME", "SOA"):
-try:
-ans = dns.resolver.resolve(t, rec)
-out.append(f"📌 {rec}: {', '.join(str(x) for x in ans[:5])}")
-except Exception:
-out.append(f"📌 {rec}: —")
-return "\n".join(out)
-
-def p_geo(t):
-try:
-r = HTTP.get(f"http://ip-api.com/json/{t}", timeout=10).json()
-if r.get("status") == "success":
-return f"📍 {t}\n🌍 {r.get('country')}/{r.get('city')}\n📡 {r.get('isp')}\n🏢 {r.get('org')}"
-except: pass
-return "❌ اطلاعاتی یافت نشد"
-
-def p_sub(t):
-if not dns: return "❌ dns نصب نیست"
-found = []
-for s in ("www","mail","ftp","admin","api","dev","blog","shop","cdn","app","m","test"):
-try:
-dns.resolver.resolve(f"{s}.{t}", "A")
-found.append(f"✅ {s}.{t}")
-except: pass
-return "🔍\n" + "\n".join(found) if found else "❌ یافت نشد"
-
-def p_port(t):
-try: ip = socket.gethostbyname(t)
-except: return "❌ نامعتبر"
-ports = (21,22,23,25,53,80,110,135,139,143,443,445,993,995,1723,3306,3389,5900,8080,8443)
-def _s(p):
-try:
-with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-s.settimeout(1)
-if s.connect_ex((ip, p)) == 0:
-try: return f"✅ {p} ({socket.getservbyport(p, 'tcp')})"
-except: return f"✅ {p}"
-except: pass
-with ThreadPoolExecutor(max_workers=15) as ex:
-found = [r for r in ex.map(_s, ports) if r]
-return f"🔓 {ip}\n" + "\n".join(found) if found else "❌ پورت باز یافت نشد"
-
-def p_ssl(t):
-try:
-ctx = ssl.create_default_context()
-with socket.create_connection((t, 443), timeout=5) as s:
-with ctx.wrap_socket(s, server_hostname=t) as ss:
-c = ss.getpeercert(); ci = ss.cipher()
-issuer = dict(x[0] for x in c.get("issuer", []))
-return f"🔒 SSL {t}\nIssuer: {issuer.get('organizationName', '—')}\nExpires: {c.get('notAfter')}\nCipher: {ci[0] if ci else '—'}"
-except Exception as e: return f"❌ {e}"
-
-def p_dir(t):
-dirs = ("admin","login","wp-admin","backup","config","uploads","api",".git",".env","phpmyadmin","webmail")
-def _c(d):
-try:
-r = HTTP.get(f"http://{t}/{d}/", timeout=3, allow_redirects=False)
-if r.status_code == 200: return f"✅ /{d}/"
-if r.status_code == 403: return f"🔒 /{d}/ (403)"
-except: pass
-with ThreadPoolExecutor(max_workers=8) as ex:
-found = [r for r in ex.map(_c, dirs) if r]
-return "📂\n" + "\n".join(found) if found else "❌ یافت نشد"
-
-def p_full(t):
-return "\n\n".join([p_whois(t), p_dns(t), p_geo(t), p_port(t), p_ssl(t)])
-
-def p_headers(url):
-if not url.startswith("http"): url = "https://" + url
-try: r = HTTP.get(url, timeout=10, verify=False)
-except Exception as e: return f"❌ {e}"
-sec = {"Strict-Transport-Security": "HSTS", "Content-Security-Policy": "CSP",
-"X-Frame-Options": "Anti-Clickjack", "X-Content-Type-Options": "Anti-MIME",
-"Referrer-Policy": "Referrer", "Permissions-Policy": "Features"}
-out = f"🔍 {url} ({r.status_code})\n\n"
-score = 0
-for h, d in sec.items():
-if h.lower() in [k.lower() for k in r.headers]:
-out += f"✅ {h} ({d})\n"; score += 1
-else: out += f"❌ {h} ({d})\n"
-out += f"\n🎯 {score}/{len(sec)}"
-return out
-
-def p_rdns(t):
-try: ip = socket.gethostbyname(t)
-except: ip = t
-try:
-h, al, _ = socket.gethostbyaddr(ip)
-return f"🔄 {ip}\nHost: {h}"
-except Exception as e: return f"❌ {e}"
-
-def p_asn(t):
-try: ip = socket.gethostbyname(t)
-except: ip = t
-try:
-r = HTTP.get(f"https://api.bgpview.io/ip/{ip}", timeout=10).json()
-p = r.get("data", {}).get("prefixes", [])
-if p:
-a = p[0].get("asn", {})
-return f"🌐 {ip}\nPrefix: {p[0].get('prefix')}\nASN: AS{a.get('asn')}\nName: {a.get('name')}\nCC: {a.get('country_code')}"
-except: pass
-return "❌ یافت نشد"
-
-def p_robots(t):
-if not t.startswith("http"): t = "https://" + t
-base = t.rstrip("/"); out = f"🤖 {base}\n\n"
-for path in ("/robots.txt", "/sitemap.xml"):
-try:
-r = HTTP.get(base + path, timeout=8, verify=False)
-if r.status_code == 200 and r.text.strip():
-out += f"{path} ✅\n\n{r.text[:800]}\n\n\n"
-else: out += f"{path} ❌ ({r.status_code})\n\n"
-except Exception as e: out += f"{path} ❌ {e}\n\n"
-return out
-
-def p_wayback(url):
-if not url.startswith("http"): url = "https://" + url
-try:
-r = HTTP.get(f"http://archive.org/wayback/available?url={urllib.parse.quoteurl)}", timeout=10).json()
-s = r.get("archived_snapshots", {}).get("closest", {})
-if s: return f"🕰 Wayback\nURL: {s.get('url')}\nTS: {s.get('timestamp')}"
-except: pass
-return "❌ snapshot یافت نشد"
-
-═══════════════════════════════════════════════════════════════════════════
-
-SECURITY TOOLS
-
-═══════════════════════════════════════════════════════════════════════════
-
-def sec_crypto(text, action):
-try:
-a = action.lower()
-if a == "b64enc": return base64.b64encode(text.encode()).decode()
-if a == "b64dec": return base64.b64decode(text.encode()).decode()
-if a == "urlenc": return urllib.parse.quote(text)
-if a == "urldec": return urllib.parse.unquote(text)
-if a == "hexenc": return text.encode().hex()
-if a == "hexdec": return bytes.fromhex(text).decode()
-if a == "rot13": return codecs.encode(text, "rot_13")
-if a in ("md5", "sha1", "sha256", "sha512"):
-h = hashlib.new(a); h.update(text.encode()); return h.hexdigest()
-return "❌ action نامعتبر"
-except Exception as e: return f"❌ {e}"
-
-def sec_hibp(pwd):
-try:
-h = hashlib.sha1(pwd.encode()).hexdigest().upper()
-r = HTTP.get(f"https://api.pwnedpasswords.com/range/{h[:5}", timeout=5)
-for ln in r.text.splitlines():
-if ln.split(":")[0] == h[5:]: return True, int(ln.split(":")[1])
-return False, 0
-except Exception as e: return None, str(e)
-
-def sec_pwd(n=16, sym=True):
-cs = string.ascii_letters + string.digits + ("!@#$%^&*" if sym else "")
-return "".join(secrets.choice(cs) for _ in range(n))
-
-def sec_jwt(tok):
-p = tok.strip().split(".")
-if len(p) != 3: return None
-try:
-def _p(s): return s + "=" * (-len(s) % 4)
-h = json.loads(base64.urlsafe_b64decode(_p(p[0])))
-pl = json.loads(base64.urlsafe_b64decode(_p(p[1])))
-return {"header": h, "payload": pl}
-except: return None
-
-def sec_qr(text):
-if not qrcode: return None
-try:
-q = qrcode.QRCode(box_size=8, border=2)
-q.add_data(text); q.make(fit=True)
-img = q.make_image(fill_color="black", back_color="white")
-buf = io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
-return buf
-except: return None
-
-def sec_exif_strip(data):
-if not Image: return None
-try:
-img = Image.open(io.BytesIO(data))
-clean = Image.new(img.mode, img.size); clean.putdata(list(img.getdata()))
-buf = io.BytesIO(); clean.save(buf, format="PNG"); buf.seek(0); return buf
-except: return None
-
-def sec_crack(h):
-h = h.strip().lower()
-if not re.match(r"^[a-f0-9]{32,128}$", h): return None, "نامعتبر"
-if len(h) == 32:
-try:
-r = HTTP.get(f"https://www.nitrxgen.net/md5db/{h}", timeout=10)
-if r.status_code == 200 and r.text.strip() and len(r.text) < 200:
-return r.text.strip(), "nitrxgen"
-except: pass
-return None, "یافت نشد"
-
-def sec_url_expand(url):
-if not url.startswith("http"): url = "https://" + url
-chain = [url]
-try:
-for _ in range(10):
-r = HTTP.head(chain[-1], timeout=10, allow_redirects=False, verify=False)
-if r.status_code in (301, 302, 303, 307, 308) and "Location" in r.headers:
-nxt = urllib.parse.urljoin(chain[-1], r.headers["Location"])
-if nxt in chain: break
-chain.append(nxt)
-else: break
-except: pass
-return chain
-
-def sec_iocs(text):
-out = {"IP": set(), "Domain": set(), "URL": set(), "Email": set(), "MD5": set(), "SHA256": set()}
-for m in re.finditer(r"https?://[^\s<>"'()]+", text): out["URL"].add(m.group())
-for m in re.finditer(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+.[A-Z|a-z]{2,}\b", text): out["Email"].add(m.group())
-for m in re.finditer(r"\b(?:\d{1,3}.){3}\d{1,3}\b", text):
-try: socket.inet_aton(m.group()); out["IP"].add(m.group())
-except: pass
-for m in re.finditer(r"\b[a-fA-F0-9]{64}\b", text): out["SHA256"].add(m.group().lower())
-for m in re.finditer(r"\b[a-fA-F0-9]{32}\b", text): out["MD5"].add(m.group().lower())
-for m in re.finditer(r"\b(?:a-z0-9?.)+[a-z]{2,}\b", text, re.I):
-out["Domain"].add(m.group().lower())
-return out
-
-def sec_cve(q):
-try:
-r = HTTP.get(f"https://cve.circl.lu/api/search/{urllib.parse.quote(q)}", timeout=10).json()
-return [{"id": i.get("id", ""), "summary": i.get("summary", "")[:200]} for i in r[:5]]
-except: return []
-
-def sec_webtech(url):
-if not url.startswith("http"): url = "https://" + url
-try:
-r = HTTP.get(url, timeout=10, verify=False, headers={"User-Agent": "Mozilla/5.0"})
-tech = []
-if r.headers.get("Server"): tech.append(f"Server: {r.headers['Server']}")
-if r.headers.get("X-Powered-By"): tech.append(f"Powered: {r.headers['X-Powered-By']}")
-for c in r.cookies:
-n = c.name
-if "PHPSESSID" in n: tech.append("PHP")
-elif "JSESSIONID" in n: tech.append("Java")
-elif "ASP.NET" in n: tech.append("ASP.NET")
-elif "laravel" in n: tech.append("Laravel")
-return "\n".join(f"• {t}" for t in tech) if tech else "❌ یافت نشد"
-except Exception as e: return f"❌ {e}"
-
-def sec_subenum(d):
-try:
-r = HTTP.get(f"https://crt.sh/?q=%25.{d}&output=json", timeout=15).json()
-subs = set()
-for e in r:
-for s in e.get("name_value", "").split("\n"):
-s = s.strip().lstrip("*.")
-if s and d in s: subs.add(s)
-return sorted(subs)[:30]
-except: return []
-
-═══════════════════════════════════════════════════════════════════════════
-
-BREACH / DEEPEYE / WHISPER
-
-═══════════════════════════════════════════════════════════════════════════
-
-def breach_dbs():
-if not os.path.exists(BREACH_DIR): return []
-return [os.path.join(BREACH_DIR, f) for f in os.listdir(BREACH_DIR) if f.endswith(".db")]
-
-def breach_search(filters, page=0, per=8):
-active = {k: v.strip() for k, v in filters.items() if v and len(str(v).strip()) >= 2}
-if not active: return [], 0
-exact = {"national_code", "card_no", "mobile", "account_number"}
-rows = []
-for dbp in breach_dbs():
-try:
-c = _conn(dbp)
-cond = []; prm = []
-for k, v in active.items():
-if k in exact: cond.append(f"{k}=?"); prm.append(v)
-else: cond.append(f"{k} LIKE ?"); prm.append(f"%{v}%")
-sql = "SELECT * FROM people WHERE " + " AND ".join(cond) + " LIMIT 500"
-for r in c.execute(sql, prm):
-rows.append({k: (r[k] if r[k] is not None else "—") for k in r.keys()})
-c.close()
-except: continue
-seen = set(); uniq = []
-for r in rows:
-key = r.get("national_code", "") + "|" + r.get("full_name", "")
-if key not in seen:
-seen.add(key); uniq.append(r)
-return uniq[page*per:(page+1)*per], len(uniq)
-
-def fmt_card(c):
-c = re.sub(r"\D", "", c)
-return f"{c[:4]} {c[4:8]} {c[8:12]} {c[12:16]}" if len(c) == 16 else c
-
-SENS = {
-"کد ملی": r"\b\d{10}\b",
-"کارت": r"\b(?:6037|6104|6273|6274|6219|5022|6393)\d{10,12}\b",
-"موبایل": r"\b(?:0|+98)?9\d{9}\b",
-"شبا": r"\bIR\d{24}\b",
-"OpenAI": r"sk-[A-Za-z0-9_-]{20,}",
-"GitHub": r"ghp_[A-Za-z0-9]{36,}",
-"AWS": r"AKIA[0-9A-Z]{16}",
-"JWT": r"eyJ[A-Za-z0-9_-]+.eyJ[A-Za-z0-9_-]+.[A-Za-z0-9_-]+",
-"SSH": r"-----BEGIN (?:RSA|OPENSSH|DSA|EC|PGP) PRIVATE KEY-----",
-"ایمیل": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+.[A-Za-z]{2,}",
-}
-
-def deepeye(data, fname):
-ext = os.path.splitext(fname)[1].lower()
-text = ""
-if ext == ".pdf" and PyPDF2:
-try:
-for p in PyPDF2.PdfReader(io.BytesIO(data)).pages:
-text += (p.extract_text() or "") + "\n"
-except: pass
-elif ext == ".docx" and Document:
-try:
-for p in Document(io.BytesIO(data)).paragraphs: text += p.text + "\n"
-except: pass
-elif ext == ".xlsx" and openpyxl:
-try:
-wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
-for s in wb.worksheets:
-for row in s.iter_rows(values_only=True):
-for cell in row:
-if cell is not None: text += str(cell) + " "
-text += "\n"
-except: pass
-elif ext in (".txt",".json",".csv",".md",".py",".js",".html",".css",".xml"):
-try: text = data.decode("utf-8", errors="ignore")
-except: text = data.decode("latin-1", errors="ignore")
-metadata = {}
-if ext in (".jpg",".jpeg",".png") and Image:
-try:
-img = Image.open(io.BytesIO(data)); ex = img._getexif()
-if ex:
-for tid, v in ex.items():
-tag = ExifTags.TAGS.get(tid, tid)
-if tag in ("DateTime","Make","Model","Software"): metadata[tag] = str(v)
-except: pass
-sens = []
-for label, pat in SENS.items():
-m = re.findall(pat, text, re.I)
-if m: sens.append(f"{label}: {', '.join(list(set(m))[:3])}")
-hashes = {"MD5": hashlib.md5(data).hexdigest(),
-"SHA1": hashlib.sha1(data).hexdigest(),
-"SHA256": hashlib.sha256(data).hexdigest()}
-ai_out = ai_ask(f"متن زیر از فایل:\n{text[:1500]}\n\nخلاصه ۲ خط + نوع + سطح خطر:", max_tokens=250) if text else "—"
-return {"name": fname, "size": len(data), "text_preview": text[:1500],
-"metadata": metadata, "sensitive": sens, "hashes": hashes, "ai": ai_out}
-
-def whisper_analyze(text):
-words = re.findall(r"\w+", text)
-sents = [s for s in re.split(r"[.!?…]+", text) if s.strip()]
-styl = {
-"chars": len(text), "words": len(words),
-"unique": len(set(w.lower() for w in words)),
-"lex_rich": len(set(w.lower() for w in words)) / max(1, len(words)),
-"avg_sent": sum(len(s.split()) for s in sents) / max(1, len(sents)),
-}
-profile = ai_ask(f"تحلیل روانشناختی (شخصیت، جنسیت احتمالی، وضعیت):\n{text[:1200]}", max_tokens=400)
-return {"styl": styl, "profile": profile}
-
-═══════════════════════════════════════════════════════════════════════════
-
-MENUS
-
-═══════════════════════════════════════════════════════════════════════════
-
+# ═══ MENUS ═══
 def menu_main(uid):
-kb = InlineKeyboardMarkup(row_width=2)
-kb.add(
-InlineKeyboardButton("🎯 پنتست", callback_data="p:menu"),
-InlineKeyboardButton("🛠️ امنیتی", callback_data="s:menu"),
-InlineKeyboardButton("🔍 SmartQuery", callback_data="q:menu"),
-InlineKeyboardButton("📚 کتابخانه", callback_data="l:menu"),
-InlineKeyboardButton("👁️ DeepEye", callback_data="de:menu"),
-InlineKeyboardButton("🔍 WhisperTrace", callback_data="w:menu"),
-InlineKeyboardButton("💼 Business", callback_data="biz:panel"),
-InlineKeyboardButton("⏰ کپسول", callback_data="cap:menu"),
-)
-if is_admin(uid):
-kb.add(InlineKeyboardButton("🧿 سلف", callback_data="self:panel"))
-kb.add(InlineKeyboardButton("👑 ادمین", callback_data="adm:panel"))
-kb.add(InlineKeyboardButton("✨ راهنما", callback_data="m:help"))
-return kb
+    ai_ok = any(p["icon"]=="🟢" for p in AI.status_all())
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton(f"🧠 AI Studio {'🟢' if ai_ok else '🔴'}", callback_data="ai:home"),
+        InlineKeyboardButton("🛠 ابزارها", callback_data="m:tools"),
+    )
+    kb.add(
+        InlineKeyboardButton("🌐 اینترنت آزاد", callback_data="m:net"),
+        InlineKeyboardButton("📚 کتابخانه", callback_data="m:lib"),
+    )
+    if is_admin(uid):
+        kb.add(
+            InlineKeyboardButton(f"🧿 سلف {'🟢' if SELF.ready else '🔴'}", callback_data="self:panel"),
+            InlineKeyboardButton(f"💼 Business {'🟢' if BIZ else '🔴'}", callback_data="biz:panel"),
+        )
+        kb.add(InlineKeyboardButton("👑 مدیریت", callback_data="adm:panel"))
+    kb.add(
+        InlineKeyboardButton("⏰ کپسول", callback_data="cap:menu"),
+        InlineKeyboardButton("⚙️ تنظیمات", callback_data="m:settings"),
+    )
+    kb.add(InlineKeyboardButton("📖 راهنما", callback_data="help:main"))
+    return kb
+
+def menu_tools():
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton("🎯 پنتست", callback_data="p:menu"),
+        InlineKeyboardButton("🛠 امنیتی", callback_data="s:menu"),
+        InlineKeyboardButton("🔍 SmartQuery", callback_data="q:menu"),
+        InlineKeyboardButton("👁 DeepEye", callback_data="de:menu"),
+        InlineKeyboardButton("🔍 WhisperTrace", callback_data="w:menu"),
+        InlineKeyboardButton("🔙 خانه", callback_data="m:back"),
+    )
+    return kb
+
+def menu_net():
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("✨ CDN Scanner", callback_data="net:scan"),
+        InlineKeyboardButton("🔗 DNS Resolver", callback_data="net:dns"),
+        InlineKeyboardButton("🔙 خانه", callback_data="m:back"))
+    return kb
+
+def menu_lib():
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("📖 همه", callback_data="l:all:0"),
+        InlineKeyboardButton("🔍 جستجو", callback_data="l:search"),
+        InlineKeyboardButton("➕ آپلود", callback_data="l:upload"),
+        InlineKeyboardButton("🔙 خانه", callback_data="m:back"))
+    return kb
 
 def menu_pentest():
-kb = InlineKeyboardMarkup(row_width=2)
-for label, key in [
-("🌐 Whois", "whois"), ("📡 DNS", "dns"), ("📍 GeoIP", "geo"),
-("🔍 Sub", "sub"), ("🔌 Port", "port"), ("🔒 SSL", "ssl"),
-("📂 Dir", "dir"), ("🔎 Full", "full"),
-("🔎 Headers", "headers"), ("🔄 rDNS", "rdns"), ("🌐 ASN", "asn"),
-("🤖 robots", "robots"), ("🕰 Wayback", "wayback"),
-]:
-kb.add(InlineKeyboardButton(label, callback_data=f"p:run:{key}"))
-kb.add(InlineKeyboardButton("🔙", callback_data="m:back"))
-return kb
+    kb = InlineKeyboardMarkup(row_width=2)
+    for l, k in [("🌐 Whois","whois"),("📡 DNS","dns"),("📍 GeoIP","geo"),("🔍 Subdomain","sub"),
+                 ("🔌 Port","port"),("🔒 SSL","ssl"),("📂 Dir","dir"),("🔎 Full","full"),
+                 ("🔎 Headers","headers"),("🔄 rDNS","rdns"),("🌐 ASN","asn"),
+                 ("🤖 robots","robots"),("🕰 Wayback","wayback")]:
+        kb.add(InlineKeyboardButton(l, callback_data=f"p:run:{k}"))
+    kb.add(InlineKeyboardButton("🔙", callback_data="m:tools"))
+    return kb
 
 def menu_sec():
-kb = InlineKeyboardMarkup(row_width=2)
-kb.add(
-InlineKeyboardButton("🔐 Hash", callback_data="s:hash"),
-InlineKeyboardButton("🩸 HIBP", callback_data="s:hibp"),
-InlineKeyboardButton("🎲 پسورد", callback_data="s:pwd"),
-InlineKeyboardButton("🔐 JWT", callback_data="s:jwt"),
-InlineKeyboardButton("📷 QR", callback_data="s:qr"),
-InlineKeyboardButton("🧹 EXIF", callback_data="s:exif"),
-InlineKeyboardButton("💥 Crack", callback_data="s:crack"),
-InlineKeyboardButton("🔗 URL Expand", callback_data="s:urlx"),
-InlineKeyboardButton("🧲 IOC", callback_data="s:ioc"),
-InlineKeyboardButton("🧪 CVE", callback_data="s:cve"),
-InlineKeyboardButton("🌐 WebTech", callback_data="s:webtech"),
-InlineKeyboardButton("🔎 SubEnum", callback_data="s:subenum"),
-InlineKeyboardButton("🔙", callback_data="m:back"),
-)
-return kb
+    kb = InlineKeyboardMarkup(row_width=2)
+    for l, k in [("🔐 Hash","hash"),("🩸 HIBP","hibp"),("🎲 پسورد","pwd"),("🔐 JWT","jwt"),
+                 ("📷 QR ساخت","qr"),("📷 QR خواندن","qrread"),("🧹 EXIF","exif"),("💥 Crack","crack"),
+                 ("🔗 URL Expand","urlx"),("🧲 IOC","ioc"),("🧪 CVE","cve"),
+                 ("🌐 WebTech","webtech"),("🔎 SubEnum","subenum"),("🔑 پسورد آدیت","pwdaudit")]:
+        kb.add(InlineKeyboardButton(l, callback_data=f"s:{k}"))
+    kb.add(InlineKeyboardButton("🔙", callback_data="m:tools"))
+    return kb
 
-═══════════════════════════════════════════════════════════════════════════
+def menu_sq():
+    kb = InlineKeyboardMarkup(row_width=2)
+    for l, f in [("نام","full_name"),("کد ملی","national_code"),("موبایل","mobile"),
+                 ("کارت","card_no"),("نام پدر","father_name"),("تاریخ تولد","birth_date")]:
+        kb.add(InlineKeyboardButton(l, callback_data=f"q:fld:{f}"))
+    kb.add(InlineKeyboardButton("🔙", callback_data="m:tools"))
+    return kb
 
-COMMANDS
-
-═══════════════════════════════════════════════════════════════════════════
-
+# ═══ COMMANDS ═══
 @bot.message_handler(commands=["start", "help"])
 def cmd_start(m):
-reg_user(m)
-if is_admin(m.from_user.id):
-bot.reply_to(m, "✨ MR_SIAVASH ELITE ✨\nسلام، انتخاب کن ✨",
-reply_markup=menu_main(m.from_user.id), parse_mode="Markdown")
-else:
-bot.reply_to(m, f"👋 سلام!\nمن دستیار {OWNER} هستم ✨\nهر سوالی داری بپرس یا /support بزن.")
+    reg(m)
+    bot.reply_to(m, f"✨ **{OWNER}** ✨\nسلام! انتخاب کن:",
+                 reply_markup=menu_main(m.from_user.id), parse_mode="Markdown")
 
 @bot.message_handler(commands=["id"])
 def cmd_id(m):
-t = f"🆔 {m.from_user.id}\n💬 {m.chat.id}"
-if m.reply_to_message: t += f"\n↩️ {m.reply_to_message.from_user.id}"
-bot.reply_to(m, t, parse_mode="Markdown")
+    t = f"🆔 User: `{m.from_user.id}`\n💬 Chat: `{m.chat.id}`"
+    if m.reply_to_message: t += f"\n↩️ Reply: `{m.reply_to_message.from_user.id}`"
+    bot.reply_to(m, t, parse_mode="Markdown")
 
 @bot.message_handler(commands=["ping"])
 def cmd_ping(m):
-t0 = time.time()
-msg = bot.reply_to(m, "🏓")
-lat = int((time.time()-t0)*1000)
-try: bot.edit_message_text(f"🏓 {lat}ms", m.chat.id, msg.message_id)
-except: pass
+    t0 = time.time(); msg = bot.reply_to(m, "🏓")
+    try: bot.edit_message_text(f"🏓 {int((time.time()-t0)*1000)}ms", m.chat.id, msg.message_id)
+    except: pass
 
 @bot.message_handler(commands=["uptime"])
-def cmd_uptime(m):
-bot.reply_to(m, f"⏱ {human_time(time.time()-START)}")
+def cmd_uptime(m): bot.reply_to(m, f"⏱ {ht(time.time()-START_TIME)}")
+
+@bot.message_handler(commands=["status"])
+def cmd_status(m):
+    if not is_admin(m.from_user.id): return
+    ai_h = sum(1 for p in AI.status_all() if p["icon"]=="🟢")
+    txt = (f"📊 **وضعیت سیستم**\n\n"
+           f"🤖 AI: {ai_h}/{len(AI.providers)} سالم\n"
+           f"🧿 Self: {'✅' if SELF.ready else '❌'}\n"
+           f"💼 Business: {len(BIZ)} اتصال\n"
+           f"⏱ آپ‌تایم: {ht(time.time()-START_TIME)}\n"
+           f"💾 DB: {hb(os.path.getsize(DB_PATH))}")
+    bot.reply_to(m, txt, parse_mode="Markdown")
 
 @bot.message_handler(commands=["doctor"])
 def cmd_doctor(m):
-if not is_admin(m.from_user.id): return
-checks = []
-checks.append(f"✓ Bot: @{BOT_USERNAME or '?'}")
-checks.append(f"✓ AI: {'✅' if _groq_client() else '❌'}")
-checks.append(f"✓ Telethon: {'✅' if TELETHON_OK else '❌'}")
-checks.append(f"✓ Self ready: {'✅' if SELF.ready else '❌'}")
-checks.append(f"✓ Self session: {'✅' if self_cfg('session') else '❌'}")
-checks.append(f"✓ Business: {len(BIZ_CONNS)} conn")
-checks.append(f"✓ DB: {human_bytes(os.path.getsize(DB_PATH))}")
-checks.append(f"✓ Uptime: {human_time(time.time()-START)}")
-checks.append(f"✓ Threads: {threading.active_count()}")
-checks.append(f"✓ Plugins: {len([f for f in os.listdir(PLUGINS_DIR) if f.endswith('.py')])}")
-bot.reply_to(m, "🩺 Doctor\n\n" + "\n".join(checks), parse_mode="Markdown")
+    if not is_admin(m.from_user.id): return
+    out = ["🩺 **Doctor**", ""]
+    out.append(f"✓ Bot: @{BOT_USERNAME or '?'}")
+    out.append(f"✓ AI: {len([p for p in AI.status_all() if p['icon']=='🟢'])}/{len(AI.providers)}")
+    out.append(f"✓ Telethon: {'✅' if TELETHON_OK else '❌'}")
+    out.append(f"✓ Self: {'✅' if SELF.ready else '❌'}")
+    out.append(f"✓ Self session: {'✅' if self_k('session') else '❌'}")
+    out.append(f"✓ Business: {len(BIZ)}")
+    out.append(f"✓ DB: {hb(os.path.getsize(DB_PATH))}")
+    out.append(f"✓ Threads: {threading.active_count()}")
+    out.append(f"✓ Uptime: {ht(time.time()-START_TIME)}")
+    bot.reply_to(m, "\n".join(out), parse_mode="Markdown")
 
 @bot.message_handler(commands=["backup"])
 def cmd_backup(m):
-if not is_admin(m.from_user.id): return
-try:
-buf = io.BytesIO()
-with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-z.write(DB_PATH, "bot.db")
-z.write(SELF_DB_PATH, "self.db")
-for f in os.listdir(LIB_DIR):
-fp = os.path.join(LIB_DIR, f)
-if os.path.isfile(fp): z.write(fp, f"library/{f}")
-buf.seek(0); buf.name = f"backup_{datetime.now():%Y%m%d_%H%M}.zip"
-bot.send_document(m.chat.id, buf, caption="📦 backup")
-except Exception as e: bot.reply_to(m, f"❌ {e}")
+    if not is_admin(m.from_user.id): return
+    try:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(DB_PATH, "bot.db")
+            z.write(SELF_DB, "self.db")
+            for f in os.listdir(LIB_DIR):
+                fp = os.path.join(LIB_DIR, f)
+                if os.path.isfile(fp): z.write(fp, f"library/{f}")
+        buf.seek(0); buf.name = f"backup_{datetime.now():%Y%m%d_%H%M}.zip"
+        bot.send_document(m.chat.id, buf, caption="📦 backup")
+    except Exception as e: bot.reply_to(m, f"❌ {e}")
 
 @bot.message_handler(commands=["support"])
 def cmd_support(m):
-txt = m.text.replace("/support", "", 1).strip()
-if not txt: bot.reply_to(m, "/support متن", parse_mode="Markdown"); return
-tid = db("INSERT INTO tickets(user_id,username,message,status,created_at) VALUES (?,?,?,?,?)",
-(m.from_user.id, m.from_user.username or "", txt, "open", datetime.now().isoformat()))
-bot.reply_to(m, f"✅ تیکت #{tid}")
-for a in ADMINS:
-try: bot.send_message(a, f"🎫 #{tid} از @{m.from_user.username or m.from_user.id}\n{txt}\n/reply {tid} ...", parse_mode="Markdown")
-except: pass
+    txt = m.text.replace("/support","",1).strip()
+    if not txt: bot.reply_to(m, "`/support متن`", parse_mode="Markdown"); return
+    tid = db("INSERT INTO tickets(user_id,username,message,status,created_at) VALUES (?,?,?,?,?)",
+             (m.from_user.id, m.from_user.username or "", txt, "open", datetime.now().isoformat()))
+    bot.reply_to(m, f"✅ تیکت #{tid}")
+    for a in ADMINS:
+        try: bot.send_message(a, f"🎫 #{tid} از @{m.from_user.username or m.from_user.id}\n{txt}\n`/reply {tid} ...`", parse_mode="Markdown")
+        except: pass
 
 @bot.message_handler(commands=["reply"])
 def cmd_reply(m):
-if not is_admin(m.from_user.id): return
-p = m.text.split(maxsplit=2)
-if len(p) < 3 or not p[1].isdigit(): return
-r = db1("SELECT user_id FROM tickets WHERE id=?", (int(p[1]),))
-if not r: bot.reply_to(m, "❌"); return
-try:
-bot.send_message(r["user_id"], f"💬 پاسخ #{p[1]}:\n\n{p[2]}", parse_mode="Markdown")
-db("UPDATE tickets SET status='replied',admin_reply=?,replied_at=? WHERE id=?",
-(p[2], datetime.now().isoformat(), int(p[1])))
-bot.reply_to(m, "✅")
-except Exception as e: bot.reply_to(m, f"❌ {e}")
-
-@bot.message_handler(commands=["admin"])
-def cmd_admin(m):
-if not is_admin(m.from_user.id): return
-u = db1("SELECT COUNT() c FROM users")["c"]
-t = db1("SELECT COUNT() c FROM tickets WHERE status='open'")["c"]
-b = db1("SELECT COUNT(*) c FROM bans")["c"]
-s = SELF.status()
-txt = (f"👑 Admin\n\n👥 {u} users\n🎫 {t} tickets\n🚫 {b} bans\n"
-f"🧿 Self: {'✅' if s['ready'] else '❌'} | 💼 Biz: {len(BIZ_CONNS)}\n"
-f"💾 {human_bytes(os.path.getsize(DB_PATH))} | ⏱ {human_time(time.time()-START)}")
-bot.reply_to(m, txt, parse_mode="Markdown")
+    if not is_admin(m.from_user.id): return
+    p = m.text.split(maxsplit=2)
+    if len(p)<3 or not p[1].isdigit(): return
+    r = db1("SELECT user_id FROM tickets WHERE id=?", (int(p[1]),))
+    if not r: bot.reply_to(m, "❌"); return
+    try:
+        bot.send_message(r["user_id"], f"💬 **پاسخ #{p[1]}:**\n\n{p[2]}", parse_mode="Markdown")
+        db("UPDATE tickets SET status='replied',admin_reply=?,replied_at=? WHERE id=?", (p[2], datetime.now().isoformat(), int(p[1])))
+        bot.reply_to(m, "✅")
+    except Exception as e: bot.reply_to(m, f"❌ {e}")
 
 @bot.message_handler(commands=["broadcast"])
 def cmd_bc(m):
-if not is_admin(m.from_user.id): return
-txt = m.text.replace("/broadcast", "", 1).strip()
-if not txt: return
-users = db("SELECT chat_id FROM users")
-ok = fail = 0
-for u in users:
-try: bot.send_message(u["chat_id"], txt); ok += 1; time.sleep(0.04)
-except: fail += 1
-bot.reply_to(m, f"✅{ok} ❌{fail}")
+    if not is_admin(m.from_user.id): return
+    txt = m.text.replace("/broadcast","",1).strip()
+    if not txt: return
+    users = db("SELECT chat_id FROM users"); ok = fail = 0
+    for u in users:
+        try: bot.send_message(u["chat_id"], txt); ok += 1; time.sleep(0.05)
+        except: fail += 1
+    bot.reply_to(m, f"✅{ok} ❌{fail}")
 
 @bot.message_handler(commands=["ban"])
 def cmd_ban(m):
-if not is_admin(m.from_user.id): return
-p = m.text.split()
-if len(p) < 2 or not p[1].isdigit(): return
-db("REPLACE INTO bans(user_id,reason,banned_at) VALUES (?,?,?)", (int(p[1]), " ".join(p[2:]), datetime.now().isoformat()))
-bot.reply_to(m, "🚫")
+    if not is_admin(m.from_user.id): return
+    p = m.text.split()
+    if len(p)<2 or not p[1].isdigit(): return
+    db("REPLACE INTO bans(user_id,reason,banned_at) VALUES (?,?,?)", (int(p[1]), " ".join(p[2:]), datetime.now().isoformat()))
+    bot.reply_to(m, "🚫")
 
 @bot.message_handler(commands=["unban"])
 def cmd_unban(m):
-if not is_admin(m.from_user.id): return
-p = m.text.split()
-if len(p) > 1 and p[1].isdigit():
-db("DELETE FROM bans WHERE user_id=?", (int(p[1]),)); bot.reply_to(m, "✅")
+    if not is_admin(m.from_user.id): return
+    p = m.text.split()
+    if len(p)>1 and p[1].isdigit(): db("DELETE FROM bans WHERE user_id=?", (int(p[1]),)); bot.reply_to(m, "✅")
 
 @bot.message_handler(commands=["away"])
 def cmd_away(m):
-if not is_admin(m.from_user.id): return
-txt = m.text.replace("/away", "", 1).strip() or "نیستم ✨"
-db_set("away", txt); bot.reply_to(m, f"🌙 {txt}")
+    if not is_admin(m.from_user.id): return
+    db_set("away", m.text.replace("/away","",1).strip() or "نیستم ✨")
+    bot.reply_to(m, "🌙")
 
 @bot.message_handler(commands=["back"])
 def cmd_back(m):
-if not is_admin(m.from_user.id): return
-db_del("away"); bot.reply_to(m, "☀️")
+    if not is_admin(m.from_user.id): return
+    db_del("away"); bot.reply_to(m, "☀️")
 
-@bot.message_handler(commands=["self"])
-def cmd_self(m):
-if not is_admin(m.from_user.id): return
-s = SELF.status()
-kb = InlineKeyboardMarkup(row_width=2).add(
-InlineKeyboardButton("🟢 Toggle", callback_data="self:toggle"),
-InlineKeyboardButton("🔑 Login", callback_data="self:login"),
-InlineKeyboardButton("📋 Rules", callback_data="self:rules"),
-InlineKeyboardButton("⚔️ Enemies", callback_data="self:enemies"),
-InlineKeyboardButton("🔇 Mutes", callback_data="self:mutes"),
-InlineKeyboardButton("🗑 Deleted", callback_data="self:deleted"),
-InlineKeyboardButton("🔐 Sessions", callback_data="self:sessions"),
-InlineKeyboardButton("🔙", callback_data="m:back"))
-bot.reply_to(m,
-f"🧿 Self\n\nReady: {'✅' if s['ready'] else '❌'}\nEnabled: {'🟢' if s['enabled'] else '🔴'}\n"
-f"Acc: @{s['me'] or '—'}\nRules: {s['rules']} | Enemies: {s['enemies']} | Mutes: {s['mutes']}",
-parse_mode="Markdown", reply_markup=kb)
+@bot.message_handler(commands=["cancel"])
+def cmd_cancel(m): bot.reply_to(m, "✅ لغو")
 
-@bot.message_handler(commands=["business"])
-def cmd_biz(m):
-if not is_admin(m.from_user.id): return
-kb = InlineKeyboardMarkup(row_width=2).add(
-InlineKeyboardButton("🟢 Toggle", callback_data="biz:toggle"),
-InlineKeyboardButton("🔗 Conns", callback_data="biz:conns"),
-InlineKeyboardButton("🔙", callback_data="m:back"))
-bot.reply_to(m, f"💼 Business\nوضعیت: {'🟢' if biz_on() else '🔴'}\nاتصال: {len(BIZ_CONNS)}",
-parse_mode="Markdown", reply_markup=kb)
+# ═══ FREE CHAT + VOICE ═══
+@bot.message_handler(content_types=["voice", "audio"])
+def handle_voice(m):
+    if banned(m.from_user.id): return
+    if not rate_ok(m.from_user.id, "voice", 5): return
+    try: bot.send_chat_action(m.chat.id, "typing")
+    except: pass
+    try:
+        fid = m.voice.file_id if m.voice else m.audio.file_id
+        data = bot.download_file(bot.get_file(fid).file_path)
+        txt = transcribe_voice(data)
+        if not txt:
+            bot.reply_to(m, "❌ رونویسی در دسترس نیست (کلید Groq با `gsk_` لازمه)")
+            return
+        bot.reply_to(m, f"🎤 **رونویسی:**\n{txt}")
+        if m.chat.type == "private":
+            ans = ai_chat(m.from_user.id, m.chat.id, txt, 250)
+            if ans: bot.reply_to(m, ans)
+    except Exception as e:
+        bot.reply_to(m, f"❌ {e}")
 
-@bot.message_handler(commands=["memory"])
-def cmd_memory(m):
-if not is_admin(m.from_user.id): return
-if m.reply_to_message and m.reply_to_message.from_user:
-uid = m.reply_to_message.from_user.id
-else:
-p = m.text.split()
-if len(p) < 2 or not p[1].lstrip("-").isdigit(): return
-uid = int(p[1])
-mem = mem_recent(uid, 10) or "—"
-bot.reply_to(m, f"🧠 Memory for {uid}:\n\n{mem[:3000]}", parse_mode="Markdown")
-
-@bot.message_handler(commands=["clear_history"])
-def cmd_clear_hist(m):
-if not is_admin(m.from_user.id): return
-p = m.text.split()
-if len(p) < 2 or not p[1].lstrip("-").isdigit(): return
-uid = int(p[1])
-db("DELETE FROM msg_history WHERE user_id=?", (uid,))
-db("DELETE FROM memory WHERE user_id=?", (uid,))
-bot.reply_to(m, f"✅ پاک شد")
-
-═══════════════════════════════════════════════════════════════════════════
-
-SELF LOGIN BRIDGE (must be BEFORE free_chat)
-
-═══════════════════════════════════════════════════════════════════════════
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text and not m.text.startswith("/"))
+def free_chat(m):
+    if banned(m.from_user.id): return
+    if not rate_ok(m.from_user.id, "chat", 2.0): return
+    away = db_get("away")
+    if away: bot.reply_to(m, away); return
+    faq = faq_match(m.text)
+    if faq: bot.reply_to(m, faq); return
+    try: bot.send_chat_action(m.chat.id, "typing")
+    except: pass
+    ans = ai_chat(m.from_user.id, m.chat.id, m.text, 250)
+    if ans: bot.reply_to(m, ans)
+    else:
+        kb = InlineKeyboardMarkup().add(InlineKeyboardButton("🔧 AI Studio", callback_data="ai:home"))
+        bot.reply_to(m, "⚠️ AI در دسترس نیست.", reply_markup=kb if is_admin(m.from_user.id) else None)
 
 @bot.message_handler(func=lambda m: is_admin(m.from_user.id) and m.text and SELF.feed(m.from_user.id, m.text), content_types=["text"])
 def self_bridge(m): pass
 
-═══════════════════════════════════════════════════════════════════════════
+# ═══ AI STUDIO ═══
+PROMPTS = {
+    "friendly": f"تو {OWNER} هستی، فارسی کوتاه و صمیمی. ✨ در آخر.",
+    "formal": f"تو {OWNER} هستی، رسمی و مودبانه فارسی.",
+    "casual": f"تو {OWNER} هستی، رفیقانه فارسی.",
+    "technical": f"تو {OWNER} هستی، پاسخ فنی دقیق با مثال.",
+    "concise": f"تو {OWNER} هستی، حداکثر ۲ جمله.",
+    "teacher": f"تو {OWNER} هستی، مثل معلم صبور آموزش بده.",
+}
 
-FREE CHAT (non-admin users → AI)
+def ai_kb(cid=None):
+    kb = InlineKeyboardMarkup(row_width=2)
+    for p in AI.status_all(): kb.add(InlineKeyboardButton(f"{p['icon']} {p['name']}", callback_data=f"ai:p:{p['name']}"))
+    kb.add(InlineKeyboardButton("➕ افزودن", callback_data="wiz:add:0"), InlineKeyboardButton("📊 آمار", callback_data="ai:stats"))
+    kb.add(InlineKeyboardButton("💬 Prompt", callback_data="ai:prompt"), InlineKeyboardButton("🔀 Override", callback_data=f"ai:ovr:{cid or 0}"))
+    kb.add(InlineKeyboardButton("🧪 تست همه", callback_data="ai:testall"), InlineKeyboardButton("📤 Export", callback_data="ai:export"))
+    kb.add(InlineKeyboardButton("🏠 خانه", callback_data="m:back"))
+    return kb
 
-═══════════════════════════════════════════════════════════════════════════
+def ai_home_txt():
+    s = AI.stats_summary()
+    act = [p for p in AI.status_all() if p["enabled"]]
+    h = [p for p in act if p["icon"]=="🟢"]
+    return (f"🧠 **AI Studio**\n\n"
+            f"┌ فعال: {len(act)}/{len(AI.providers)}\n"
+            f"├ سالم: {len(h)}\n"
+            f"├ میانگین: {s['avg_sec']}s\n"
+            f"└ مجموع: {s['calls']} درخواست\n\n"
+            f"💬 لحن: `{db_get('ai_prompt_name','friendly')}`")
 
-@bot.message_handler(func=lambda m: m.chat.type == "private" and not is_admin(m.from_user.id) and m.text and not m.text.startswith("/"))
-def free_chat(m):
-if is_banned(m.from_user.id): return
-if not rate_ok(m.from_user.id, "chat", 2.0): return
-away = db_get("away")
-if away: bot.reply_to(m, away); return
-faq = faq_match(m.text)
-if faq: bot.reply_to(m, faq); return
-try: bot.send_chat_action(m.chat.id, "typing")
-except: pass
-ans = ai_chat(m.from_user.id, m.chat.id, m.text, 250)
-bot.reply_to(m, ans or "بعداً ✨")
+@bot.callback_query_handler(func=lambda c: c.data == "ai:home")
+def cb_ai_home(call):
+    if not is_admin(call.from_user.id): return
+    try: bot.edit_message_text(ai_home_txt(), call.message.chat.id, call.message.message_id, reply_markup=ai_kb(call.message.chat.id), parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data == "ai:refresh")
+def cb_ai_refresh(call):
+    AI.detect_local(); cb_ai_home(call)
 
-CALLBACK ROUTER
+@bot.callback_query_handler(func=lambda c: c.data == "ai:testall")
+def cb_ai_testall(call):
+    bot.answer_callback_query(call.id, "⏳")
+    res = []
+    for p in AI.status_all():
+        ok, _ = AI.test(p["name"]); res.append(f"{'✅' if ok else '❌'} `{p['name']}`")
+    try: bot.edit_message_text("🧪 **نتیجه:**\n\n" + "\n".join(res), call.message.chat.id, call.message.message_id, parse_mode="Markdown",
+                                reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="ai:home")))
+    except: pass
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data == "ai:stats")
+def cb_ai_stats(call):
+    s = AI.stats_summary()
+    txt = f"📊 **آمار**\n\n┌ کل: {s['calls']}\n├ موفق: {s['success']}\n└ میانگین: {s['avg_sec']}s\n\n"
+    for n, st in s["per_provider"].items():
+        if st["calls"]: txt += f"• `{n}`: {st['success']}/{st['calls']}\n"
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, parse_mode="Markdown",
+                                reply_markup=InlineKeyboardMarkup(row_width=2).add(
+                                    InlineKeyboardButton("🗑 ریست", callback_data="ai:stats_reset"),
+                                    InlineKeyboardButton("🔙", callback_data="ai:home")))
+    except: pass
+    bot.answer_callback_query(call.id)
 
-@bot.callback_query_handler(func=lambda c: True)
-def cb(call):
-d = call.data; uid = call.from_user.id
-if not is_admin(uid):
-bot.answer_callback_query(call.id, "⛔")
-return
-bot.answer_callback_query(call.id)
-try: cid, mid = call.message.chat.id, call.message.message_id
-except: return
+@bot.callback_query_handler(func=lambda c: c.data == "ai:stats_reset")
+def cb_ai_reset(call): AI.reset_stats(); cb_ai_stats(call)
 
-def edit(txt, kb=None, md=True):  
-    try: bot.edit_message_text(txt, cid, mid, parse_mode="Markdown" if md else None, reply_markup=kb)  
-    except Exception as e: logger.debug(f"edit: {e}")  
+@bot.callback_query_handler(func=lambda c: c.data == "ai:export")
+def cb_ai_export(call):
+    data = json.dumps(AI.export_config(), ensure_ascii=False, indent=2).encode()
+    buf = io.BytesIO(data); buf.name = "ai_config.json"
+    bot.send_document(call.message.chat.id, buf, caption="📤 AI Config")
+    bot.answer_callback_query(call.id)
 
-if d == "m:back": edit("✨ انتخاب کن ✨", menu_main(uid)); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:p:"))
+def cb_ai_prov(call):
+    name = call.data[5:]; p = AI.get(name)
+    if not p: return
+    h = AI.health.get(name, {}); ok = h.get("ok")
+    ic = "🟢" if ok else ("🔴" if ok is False else "⚪")
+    st = AI.stats.get(name, {})
+    txt = f"{ic} **{p.name}**\n\n┌ نوع: {p.kind}\n├ مدل: `{p.model}`\n├ اولویت: {p.priority}\n├ وضعیت: {'فعال 🟢' if p.enabled else 'خاموش 🔴'}\n└ کلید: {'🔑' if p.api_key else ('🆓' if p.kind=='pollinations' else ('🏠' if 'localhost' in p.base_url or '127.0.0.1' in p.base_url else '🔓'))}\n\n"
+    if st.get("calls"): txt += f"📊 {st['success']}/{st['calls']} موفق\n"
+    if h.get("error"): txt += f"⚠️ `{h['error'][:100]}`\n"
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("🧪 تست", callback_data=f"ai:test:{name}"),
+        InlineKeyboardButton("✏️ مدل", callback_data=f"wiz:model:{name}"),
+        InlineKeyboardButton("🔑 کلید", callback_data=f"wiz:key:{name}"),
+        InlineKeyboardButton("🎯 اولویت", callback_data=f"wiz:prio:{name}"),
+        InlineKeyboardButton("⬆️", callback_data=f"ai:up:{name}"),
+        InlineKeyboardButton("⬇️", callback_data=f"ai:dn:{name}"),
+        InlineKeyboardButton("🔴 غیرفعال" if p.enabled else "🟢 فعال", callback_data=f"ai:toggle:{name}"),
+        InlineKeyboardButton("🗑 حذف", callback_data=f"ai:del:{name}"),
+        InlineKeyboardButton("🔙", callback_data="ai:home"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-if d == "m:help":  
-    edit("✨ **راهنما**\n\n**دستورات:**\n"  
-         "`/start /id /ping /uptime /doctor`\n"  
-         "`/support /admin /self /business`\n"  
-         "`/away /back /backup /broadcast`\n"  
-         "`/ban /unban /memory /clear_history`",  
-         InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="m:back"))); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:test:"))
+def cb_ai_test(call):
+    name = call.data[8:]; bot.answer_callback_query(call.id, "⏳")
+    ok, msg = AI.test(name)
+    try: bot.edit_message_text(f"{'✅' if ok else '❌'} `{msg[:200]}`", call.message.chat.id, call.message.message_id, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data=f"ai:p:{name}")))
+    except: pass
 
-# ── Pentest ──  
-if d == "p:menu": edit("🎯 **پنتست**", menu_pentest()); return  
-if d.startswith("p:run:"):  
-    tool = d[6:]  
-    labels = {"whois":"دامنه","dns":"دامنه","geo":"IP","sub":"دامنه","port":"IP/دامنه",  
-              "ssl":"دامنه","dir":"دامنه","full":"دامنه","headers":"URL",  
-              "rdns":"IP","asn":"IP/دامنه","robots":"دامنه","wayback":"URL"}  
-    bot.send_message(cid, f"🔧 {tool.upper()} — {labels.get(tool, '')} بفرست:")  
-    bot.register_next_step_handler(call.message, lambda mm: _exec_pentest(mm, tool))  
-    return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:toggle:"))
+def cb_ai_tog(call):
+    p = AI.get(call.data[10:])
+    if p: p.enabled = not p.enabled; AI._save()
+    cb_ai_prov(call)
 
-# ── Security ──  
-if d == "s:menu": edit("🛠️ **ابزار امنیتی**", menu_sec()); return  
-if d == "s:hash":  
-    bot.send_message(cid, "`action text`\nactions: b64enc, b64dec, urlenc, urldec, hexenc, hexdec, rot13, md5, sha1, sha256, sha512")  
-    bot.register_next_step_handler(call.message, _exec_sec_hash); return  
-if d == "s:pwd":  
-    kb = InlineKeyboardMarkup(row_width=2)  
-    for n, sym in [(12,False),(16,False),(16,True),(24,True),(32,True),(64,True)]:  
-        kb.add(InlineKeyboardButton(f"{n}{'🔣' if sym else '🔤'}", callback_data=f"s:pwd:{n}:{'1' if sym else '0'}"))  
-    kb.add(InlineKeyboardButton("🔙", callback_data="s:menu"))  
-    edit("🎲 طول:", kb); return  
-if d.startswith("s:pwd:"):  
-    _, _, n, sym = d.split(":")  
-    bot.send_message(cid, f"🎲 `{sec_pwd(int(n), sym=='1')}`", parse_mode="Markdown"); return  
-if d == "s:hibp":  
-    bot.send_message(cid, "🩸 پسورد:")  
-    bot.register_next_step_handler(call.message, _exec_sec_hibp); return  
-if d == "s:jwt":  
-    bot.send_message(cid, "🔐 JWT:")  
-    bot.register_next_step_handler(call.message, _exec_sec_jwt); return  
-if d == "s:qr":  
-    if not qrcode: bot.send_message(cid, "❌ qrcode نصب نیست"); return  
-    bot.send_message(cid, "📷 متن/URL:")  
-    bot.register_next_step_handler(call.message, _exec_sec_qr); return  
-if d == "s:exif":  
-    bot.send_message(cid, "🧹 عکس:")  
-    bot.register_next_step_handler(call.message, _exec_sec_exif); return  
-if d == "s:crack":  
-    bot.send_message(cid, "💥 هش:")  
-    bot.register_next_step_handler(call.message, _exec_sec_crack); return  
-if d == "s:urlx":  
-    bot.send_message(cid, "🔗 URL:")  
-    bot.register_next_step_handler(call.message, _exec_sec_urlx); return  
-if d == "s:ioc":  
-    bot.send_message(cid, "🧲 متن:")  
-    bot.register_next_step_handler(call.message, _exec_sec_ioc); return  
-if d == "s:cve":  
-    bot.send_message(cid, "🧪 CVE/محصول:")  
-    bot.register_next_step_handler(call.message, _exec_sec_cve); return  
-if d == "s:webtech":  
-    bot.send_message(cid, "🌐 URL:")  
-    bot.register_next_step_handler(call.message, _exec_sec_webtech); return  
-if d == "s:subenum":  
-    bot.send_message(cid, "🔎 دامنه:")  
-    bot.register_next_step_handler(call.message, _exec_sec_subenum); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:up:") or c.data.startswith("ai:dn:"))
+def cb_ai_ord(call):
+    up = call.data.startswith("ai:up:"); name = call.data.split(":",2)[2]
+    o = AI.all_sorted(); i = next((x for x,p in enumerate(o) if p.name==name), None)
+    if i is not None:
+        s = i-1 if up else i+1
+        if 0<=s<len(o): o[i].priority, o[s].priority = o[s].priority, o[i].priority; AI._save()
+    cb_ai_prov(call)
 
-# ── SmartQuery ──  
-if d == "q:menu":  
-    kb = InlineKeyboardMarkup(row_width=2)  
-    for label, f in [("نام", "full_name"), ("کد ملی", "national_code"), ("موبایل", "mobile"),  
-                      ("کارت", "card_no"), ("نام پدر", "father_name"), ("تولد", "birth_date")]:  
-        kb.add(InlineKeyboardButton(label, callback_data=f"q:fld:{f}"))  
-    kb.add(InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit("🔍 **SmartQuery**", kb); return  
-if d.startswith("q:fld:"):  
-    f = d[6:]  
-    bot.send_message(cid, f"🔍 {f}:")  
-    bot.register_next_step_handler(call.message, lambda mm: _exec_breach(mm, f)); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:del:"))
+def cb_ai_del(call):
+    n = call.data[7:]
+    try: bot.edit_message_text(f"🗑 حذف `{n}`؟", call.message.chat.id, call.message.message_id, parse_mode="Markdown",
+                                reply_markup=InlineKeyboardMarkup().add(
+                                    InlineKeyboardButton("✅ بله", callback_data=f"ai:delok:{n}"),
+                                    InlineKeyboardButton("🔙 نه", callback_data=f"ai:p:{n}")))
+    except: pass
+    bot.answer_callback_query(call.id)
 
-# ── Library ──  
-if d == "l:menu":  
-    kb = InlineKeyboardMarkup(row_width=2).add(  
-        InlineKeyboardButton("📖 همه", callback_data="l:all:0"),  
-        InlineKeyboardButton("🔍 جستجو", callback_data="l:search"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit("📚 **کتابخانه**", kb); return  
-if d.startswith("l:all:"):  
-    page = int(d.split(":")[2]); per = 5  
-    rows = db("SELECT * FROM library ORDER BY id DESC LIMIT ? OFFSET ?", (per, page*per))  
-    if not rows: edit("خالی ✨"); return  
-    txt = f"📚 صفحه {page+1}\n\n"  
-    kb = InlineKeyboardMarkup(row_width=1)  
-    for r in rows:  
-        txt += f"📄 **{r['title'][:40]}** (👍{r['likes']})\n"  
-        kb.add(InlineKeyboardButton(r["title"][:30], callback_data=f"l:view:{r['id']}"))  
-    total = db1("SELECT COUNT(*) c FROM library")["c"]  
-    nav = []  
-    if page > 0: nav.append(InlineKeyboardButton("◀️", callback_data=f"l:all:{page-1}"))  
-    if (page+1)*per < total: nav.append(InlineKeyboardButton("▶️", callback_data=f"l:all:{page+1}"))  
-    if nav: kb.add(*nav)  
-    kb.add(InlineKeyboardButton("🔙", callback_data="l:menu"))  
-    edit(txt, kb); return  
-if d.startswith("l:view:"):  
-    lid = int(d[7:]); r = db1("SELECT * FROM library WHERE id=?", (lid,))  
-    if not r: return  
-    db("UPDATE library SET views=views+1 WHERE id=?", (lid,))  
-    txt = f"📄 **{r['title']}**\n\n👍{r['likes']} 👁{r['views']+1}\n🏷 {r['tags'] or '—'}\n\n{(r['content'] or '')[:3000]}"  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="l:menu"))); return  
-if d == "l:search":  
-    bot.send_message(cid, "🔍 کلمه:")  
-    bot.register_next_step_handler(call.message, _exec_lib_search); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:delok:"))
+def cb_ai_delok(call): AI.remove(call.data[9:]); cb_ai_home(call)
 
-# ── Business ──  
-if d == "biz:panel":  
-    kb = InlineKeyboardMarkup(row_width=2).add(  
-        InlineKeyboardButton("🟢 Toggle", callback_data="biz:toggle"),  
-        InlineKeyboardButton("🔗 Conns", callback_data="biz:conns"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit(f"💼 **Business**\n{'🟢' if biz_on() else '🔴'}\n{len(BIZ_CONNS)} conn", kb); return  
-if d == "biz:toggle":  
-    cur = "1" if biz_on() else "0"  
-    db_set("business_enabled", "0" if cur == "1" else "1")  
-    bot.send_message(cid, "✅"); return  
-if d == "biz:conns":  
-    if not BIZ_CONNS: edit("خالی"); return  
-    txt = "🔗 **اتصال‌ها:**\n\n"  
-    for bcid, i in BIZ_CONNS.items():  
-        txt += f"{'🟢' if i['enabled'] else '🔴'} @{i['un'] or i['uid']}\n"  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="biz:panel"))); return  
+@bot.callback_query_handler(func=lambda c: c.data == "ai:prompt")
+def cb_ai_prompt(call):
+    cur = db_get("ai_prompt_name","friendly")
+    kb = InlineKeyboardMarkup(row_width=2)
+    for k in PROMPTS: kb.add(InlineKeyboardButton(("✅ " if k==cur else "")+k, callback_data=f"ai:setp:{k}"))
+    kb.add(InlineKeyboardButton("✏️ کاستوم", callback_data="ai:pcustom"), InlineKeyboardButton("🔄 ریست", callback_data="ai:preset"))
+    kb.add(InlineKeyboardButton("🔙", callback_data="ai:home"))
+    try: bot.edit_message_text(f"💬 **Prompt**\nفعلی: `{cur}`", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-# ── Self ──  
-if d == "self:panel":  
-    s = SELF.status()  
-    kb = InlineKeyboardMarkup(row_width=2).add(  
-        InlineKeyboardButton("🟢 Toggle", callback_data="self:toggle"),  
-        InlineKeyboardButton("🔑 Login", callback_data="self:login"),  
-        InlineKeyboardButton("📋 Rules", callback_data="self:rules"),  
-        InlineKeyboardButton("⚔️ Enemies", callback_data="self:enemies"),  
-        InlineKeyboardButton("🔇 Mutes", callback_data="self:mutes"),  
-        InlineKeyboardButton("🗑 Deleted", callback_data="self:deleted"),  
-        InlineKeyboardButton("🔐 Sessions", callback_data="self:sessions"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit(f"🧿 **Self**\n\n✅{s['ready']} 🟢{s['enabled']}\nAcc: @{s['me'] or '—'}\nRules: {s['rules']} | Enemies: {s['enemies']}", kb); return  
-if d == "self:toggle":  
-    cur = "1" if SELF.status()["enabled"] else "0"  
-    self_set("enabled", "0" if cur == "1" else "1")  
-    bot.send_message(cid, "✅"); return  
-if d == "self:login":  
-    bot.send_message(cid, "📱 شماره با + (مثلا +98912...):")  
-    bot.register_next_step_handler(call.message, _exec_self_login); return  
-if d == "self:rules":  
-    rows = db("SELECT * FROM rules ORDER BY id DESC LIMIT 20", path=SELF_DB_PATH)  
-    txt = "📋 **Rules:**\n" + ("\n".join(f"`#{r['id']}` {r['pattern']} → {r['reply'][:30]}" for r in rows) if rows else "خالی")  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel"))); return  
-if d == "self:enemies":  
-    rows = db("SELECT * FROM enemies LIMIT 30", path=SELF_DB_PATH)  
-    txt = "⚔️ **Enemies:**\n" + ("\n".join(f"`{r['user_id']}` @{r['username'] or '—'}" for r in rows) if rows else "خالی")  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel"))); return  
-if d == "self:mutes":  
-    rows = db("SELECT * FROM mutes LIMIT 30", path=SELF_DB_PATH)  
-    txt = "🔇 **Mutes:**\n" + ("\n".join(f"`{r['user_id']}`" for r in rows) if rows else "خالی")  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel"))); return  
-if d == "self:deleted":  
-    rows = db("SELECT * FROM deleted_msgs ORDER BY id DESC LIMIT 10", path=SELF_DB_PATH)  
-    txt = "🗑 **پیام‌های حذف‌شده:**\n\n" + ("\n".join(f"👤 {r['sender_name']}: {r['text'][:60]}" for r in rows) if rows else "خالی")  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel"))); return  
-if d == "self:sessions":  
-    bot.answer_callback_query(call.id, "⏳")  
-    SELF.panel_sessions(cid); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:setp:"))
+def cb_ai_setp(call):
+    k = call.data[8:]; db_set("ai_prompt_name", k); db_set("ai_system_prompt", PROMPTS[k]); cb_ai_prompt(call)
 
-# ── DeepEye ──  
-if d == "de:menu":  
-    kb = InlineKeyboardMarkup().add(  
-        InlineKeyboardButton("📤 فایل", callback_data="de:up"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit("👁️ **DeepEye**", kb); return  
-if d == "de:up":  
-    bot.send_message(cid, "📤 فایل:")  
-    bot.register_next_step_handler(call.message, _exec_deepeye); return  
+@bot.callback_query_handler(func=lambda c: c.data == "ai:pcustom")
+def cb_ai_pcustom(call):
+    bot.send_message(call.message.chat.id, "Prompt کاستوم:")
+    bot.register_next_step_handler(call.message, lambda m: (db_set("ai_system_prompt", m.text[:2000]), db_set("ai_prompt_name","custom"), bot.reply_to(m, "✅")))
+    bot.answer_callback_query(call.id)
 
-# ── Whisper ──  
-if d == "w:menu":  
-    kb = InlineKeyboardMarkup().add(  
-        InlineKeyboardButton("🔍 متن", callback_data="w:text"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit("🔍 **WhisperTrace**", kb); return  
-if d == "w:text":  
-    bot.send_message(cid, "📝 متن:")  
-    bot.register_next_step_handler(call.message, _exec_whisper); return  
+@bot.callback_query_handler(func=lambda c: c.data == "ai:preset")
+def cb_ai_preset(call):
+    db_set("ai_prompt_name","friendly"); db_set("ai_system_prompt", PROMPTS["friendly"]); cb_ai_prompt(call)
 
-# ── Capsules ──  
-if d == "cap:menu":  
-    rows = db("SELECT * FROM capsules WHERE user_id=? AND sent=0 ORDER BY send_at LIMIT 20", (uid,))  
-    txt = "⏰ **کپسول‌های زمان:**\n\n" + ("\n".join(f"`#{r['id']}` {r['send_at']} {r['text'][:40]}" for r in rows) if rows else "خالی")  
-    kb = InlineKeyboardMarkup().add(  
-        InlineKeyboardButton("➕ جدید", callback_data="cap:new"),  
-        InlineKeyboardButton("🔙", callback_data="m:back"))  
-    edit(txt + "\n\n➕ برای ساخت جدید", kb); return  
-if d == "cap:new":  
-    bot.send_message(cid, "فرمت: `YYYY-MM-DDTHH:MM | متن`\nمثال: `2026-01-01T20:00 | سال نو مبارک`")  
-    bot.register_next_step_handler(call.message, _exec_capsule); return  
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:ovr:"))
+def cb_ai_ovr(call):
+    cid = int(call.data.split(":",2)[2])
+    cur = AI.get_override(cid)
+    kb = InlineKeyboardMarkup(row_width=2)
+    for p in AI.status_all(): kb.add(InlineKeyboardButton(("✅ " if p["name"]==cur else "")+p["name"], callback_data=f"ai:ovrs:{cid}:{p['name']}"))
+    kb.add(InlineKeyboardButton("🔄 خودکار", callback_data=f"ai:ovrc:{cid}"), InlineKeyboardButton("🔙", callback_data="ai:home"))
+    try: bot.edit_message_text(f"🔀 **Override** — فعلی: `{cur or 'auto'}`", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-# ── Admin ──  
-if d == "adm:panel":  
-    u = db1("SELECT COUNT(*) c FROM users")["c"]  
-    t = db1("SELECT COUNT(*) c FROM tickets WHERE status='open'")["c"]  
-    edit(f"👑 **Admin**\n\n👥{u} 🎫{t}",  
-         InlineKeyboardMarkup(row_width=2).add(  
-             InlineKeyboardButton("🎫 تیکت‌ها", callback_data="adm:tickets"),  
-             InlineKeyboardButton("🔙", callback_data="m:back"))); return  
-if d == "adm:tickets":  
-    rows = db("SELECT * FROM tickets WHERE status='open' LIMIT 20")  
-    txt = "🎫 **تیکت‌ها:**\n" + ("\n".join(f"#{r['id']} `{r['user_id']}` {r['message'][:40]}" for r in rows) if rows else "خالی")  
-    edit(txt, InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="adm:panel"))); return
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:ovrs:"))
+def cb_ai_ovrs(call):
+    _,_,c,n = call.data.split(":",3); AI.set_override(int(c), n); bot.answer_callback_query(call.id, "✅")
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data.startswith("ai:ovrc:"))
+def cb_ai_ovrc(call):
+    c = int(call.data.split(":",2)[2]); AI.set_override(c, None); bot.answer_callback_query(call.id, "✅")
 
-EXECUTORS
+# ═══ WIZARD ═══
+_w = {}
+@bot.callback_query_handler(func=lambda c: c.data.startswith("wiz:"))
+def cb_wiz(call):
+    if not is_admin(call.from_user.id): return
+    parts = call.data.split(":"); k = parts[1]
+    if k == "add" and int(parts[2]) == 0:
+        _w[call.from_user.id] = {}
+        bot.send_message(call.message.chat.id, "✨ **افزودن Provider** ۱/۵\n📝 نام:")
+        bot.register_next_step_handler(call.message, _wz_name); bot.answer_callback_query(call.id); return
+    if k == "add" and int(parts[2]) == 1:
+        _w[call.from_user.id]["kind"] = parts[3]
+        d = {"openai":"https://api.example.com/v1","ollama":"http://localhost:11434","huggingface":"https://api-inference.huggingface.co","pollinations":"https://text.pollinations.ai"}[parts[3]]
+        _w[call.from_user.id]["d"] = d
+        bot.send_message(call.message.chat.id, f"✨ ۳/۵\n🌐 آدرس (یا `default`):\n`{d}`")
+        bot.register_next_step_handler(call.message, _wz_url); bot.answer_callback_query(call.id); return
+    n = parts[2]
+    if k == "model": bot.send_message(call.message.chat.id, f"مدل برای `{n}`:"); bot.register_next_step_handler(call.message, lambda m: _setm(m,n))
+    elif k == "key": bot.send_message(call.message.chat.id, f"کلید برای `{n}` (یا `none`):"); bot.register_next_step_handler(call.message, lambda m: _setk(m,n))
+    elif k == "prio": bot.send_message(call.message.chat.id, f"اولویت برای `{n}` (0-100):"); bot.register_next_step_handler(call.message, lambda m: _setp(m,n))
+    bot.answer_callback_query(call.id)
 
-═══════════════════════════════════════════════════════════════════════════
+def _wz_name(m):
+    if not m.text: return
+    _w[m.from_user.id]["name"] = m.text.strip()[:30]
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("OpenAI", callback_data="wiz:add:1:openai"),
+        InlineKeyboardButton("Ollama", callback_data="wiz:add:1:ollama"),
+        InlineKeyboardButton("HF", callback_data="wiz:add:1:huggingface"),
+        InlineKeyboardButton("Pollinations", callback_data="wiz:add:1:pollinations"))
+    bot.send_message(m.chat.id, "✨ ۲/۵\n🔧 نوع:", reply_markup=kb)
 
-def _exec_pentest(m, tool):
-if not m.text: return
-t = clean_t(m.text.strip())
-bot.send_chat_action(m.chat.id, "typing")
-fn = {"whois": p_whois, "dns": p_dns, "geo": p_geo, "sub": p_sub, "port": p_port,
-"ssl": p_ssl, "dir": p_dir, "full": p_full, "rdns": p_rdns, "asn": p_asn}
-try:
-if tool in fn:
-r = fntool
-elif tool == "headers": r = p_headers(m.text.strip())
-elif tool == "robots": r = p_robots(m.text.strip())
-elif tool == "wayback": r = p_wayback(m.text.strip())
-else: r = "❌"
-except Exception as e: r = f"❌ {e}"
-db("INSERT INTO pentest_history(user_id,tool,target,results,executed_at) VALUES (?,?,?,?,?)",
-(m.from_user.id, tool, t, r[:3000], datetime.now().isoformat()))
-bot.reply_to(m, r, parse_mode="Markdown")
+def _wz_url(m):
+    if not m.text: return
+    _w[m.from_user.id]["url"] = _w[m.from_user.id]["d"] if m.text.strip()=="default" else m.text.strip()
+    bot.send_message(m.chat.id, "✨ ۴/۵\n📦 مدل:"); bot.register_next_step_handler(m, _wz_model)
 
-def _exec_sec_hash(m):
-if not m.text: return
-p = m.text.split(maxsplit=1)
-if len(p) < 2: bot.reply_to(m, "❌"); return
-bot.reply_to(m, f"🔐 {sec_crypto(p[1], p[0])}", parse_mode="Markdown")
+def _wz_model(m):
+    if not m.text: return
+    _w[m.from_user.id]["model"] = m.text.strip()
+    bot.send_message(m.chat.id, "✨ ۵/۵\n🔑 API Key (یا `none`):"); bot.register_next_step_handler(m, _wz_key)
 
-def _exec_sec_hibp(m):
-if not m.text: return
-p, c = sec_hibp(m.text)
-try: bot.delete_message(m.chat.id, m.message_id)
-except: pass
-if p is None: bot.reply_to(m, f"❌ {c}")
-elif p: bot.reply_to(m, f"⚠️ لو رفته! {c:,} بار")
-else: bot.reply_to(m, "✅ لو نرفته")
+def _wz_key(m):
+    if not m.text: return
+    k = "" if m.text.strip().lower()=="none" else m.text.strip()
+    d = _w.pop(m.from_user.id, None)
+    try: bot.delete_message(m.chat.id, m.message_id)
+    except: pass
+    if d:
+        AI.add(Provider(name=d["name"], kind=d["kind"], base_url=d["url"], model=d["model"], api_key=k, priority=50))
+        bot.reply_to(m, f"✅ `{d['name']}` اضافه شد", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏠 AI", callback_data="ai:home")))
 
-def _exec_sec_jwt(m):
-if not m.text: return
-d = sec_jwt(m.text)
-if not d: bot.reply_to(m, "❌"); return
-bot.reply_to(m, f"🔐 Header:\n\n{json.dumps(d['header'],indent=2)}\n\nPayload:\n\n{json.dumps(d['payload'],indent=2)}\n", parse_mode="Markdown")
+def _setm(m, n):
+    p = AI.get(n)
+    if p and m.text: p.model = m.text.strip(); AI._save(); bot.reply_to(m, "✅")
+def _setk(m, n):
+    p = AI.get(n)
+    if p and m.text: p.api_key = "" if m.text.strip().lower()=="none" else m.text.strip(); AI._save()
+    try: bot.delete_message(m.chat.id, m.message_id)
+    except: pass
+    bot.reply_to(m, "✅")
+def _setp(m, n):
+    if m.text and m.text.strip().isdigit():
+        p = AI.get(n)
+        if p: p.priority = int(m.text.strip()); AI._save(); bot.reply_to(m, "✅")
 
-def _exec_sec_qr(m):
-if not m.text: return
-buf = sec_qr(m.text)
-if not buf: bot.reply_to(m, "❌"); return
-buf.name = "qr.png"; bot.send_photo(m.chat.id, buf)
+# ═══ HELP (comprehensive) ═══
+HELP_TEXT = {
+    "main": (
+        "📖 **راهنمای MR_SIAVASH ELITE**\n\n"
+        "این ربات یک دستیار همه‌کاره است:\n\n"
+        "🧠 **AI Studio** — هوش مصنوعی چندگانه (لوکال + رایگان + ابری)\n"
+        "🛠 **ابزارها** — پنتست، امنیت، SmartQuery، DeepEye، WhisperTrace\n"
+        "🌐 **اینترنت آزاد** — CDN Scanner و DNS\n"
+        "📚 **کتابخانه** — آپلود و جستجوی محتوا\n"
+        "🧿 **سلف** — پاسخ خودکار روی اکانت شخصی (ادمین)\n"
+        "💼 **Business** — پاسخ خودکار PV رسمی (ادمین)\n"
+        "⏰ **کپسول** — پیام به آینده\n\n"
+        "برای راهنمای هر بخش، روی دکمه بزن 👇"
+    ),
+    "ai": (
+        "🧠 **AI Studio**\n\n"
+        "این بخش به تو اجازه می‌دهد:\n\n"
+        "**۱. مشاهده وضعیت:**\n"
+        "هر Provider با آیکون نمایش داده می‌شود:\n"
+        "🟢 = سالم · 🔴 = خطا · ⚪ = تست نشده\n\n"
+        "**۲. انواع کلید:**\n"
+        "🏠 = لوکال (Ollama روی سیستم خودت)\n"
+        "🆓 = رایگان (Pollinations — بدون کلید)\n"
+        "🔑 = ابری با کلید API\n\n"
+        "**۳. افزودن Provider جدید:**\n"
+        "دکمه «➕ افزودن» → ویزارد ۵ مرحله‌ای:\n"
+        "نام → نوع → آدرس → مدل → کلید\n\n"
+        "**۴. ترتیب اهمیت:**\n"
+        "اولویت کمتر = زودتر امتحان می‌شود\n"
+        "با ⬆️⬇️ ترتیب رو عوض کن\n\n"
+        "**۵. Prompt:**\n"
+        "لحن AI رو از کتابخانه انتخاب کن\n"
+        "یا کاستوم بنویس\n\n"
+        "**۶. Override:**\n"
+        "برای یک چت خاص، Provider خاص انتخاب کن\n\n"
+        "**💡 نکته:** اگه Groq خطا داد، احتمالاً کلیدت با `gsk_` شروع نمی‌شود. برو `console.groq.com` کلید جدید بگیر."
+    ),
+    "self": (
+        "🧿 **سلف (Self Engine)**\n\n"
+        "**چیه؟** ربات به اکانت تلگرام خودت وصل می‌شود و به جای تو جواب می‌دهد.\n\n"
+        "**نیازمندی‌ها:**\n"
+        "• `SELF_API_ID` و `SELF_API_HASH` از `my.telegram.org`\n"
+        "• شماره تلفن اکانت\n"
+        "• کد ورود تلگرام + رمز 2FA (اگه داری)\n\n"
+        "**مراحل ورود:**\n"
+        "۱. دکمه «🔑 Login»\n"
+        "۲. شماره با `+98` (مثل `+989123456789`)\n"
+        "۳. کد ۵ رقمی که تلگرام می‌فرسته\n"
+        "۴. رمز 2FA (اگه داری)\n\n"
+        "**قابلیت‌ها:**\n"
+        "• قوانین پاسخ خودکار\n"
+        "• AI Fallback (اگه قانون نبود، AI جواب می‌ده)\n"
+        "• دشمن (Enemies) — بلاک خودکار\n"
+        "• سکوت (Mutes) — حذف پیام\n"
+        "• AFK — پیام خودکار\n"
+        "• نشست‌های فعال\n\n"
+        "**⚠️ هشدار:** مسئولیت استفاده از سلف با خودت است. تلگرام ممکنه اکانت رو محدود کنه."
+    ),
+    "tools": (
+        "🛠 **ابزارها**\n\n"
+        "**🎯 پنتست:**\n"
+        "• Whois — اطلاعات دامنه\n"
+        "• DNS — رکوردهای A/MX/NS/TXT\n"
+        "• GeoIP — موقعیت IP\n"
+        "• Subdomain — کشف ساب‌دامنه\n"
+        "• Port — اسکن پورت‌های باز\n"
+        "• SSL — گواهی و cipher\n"
+        "• Dir — Bruteforce دایرکتوری\n"
+        "• Full — همه با هم\n"
+        "• Headers — تحلیل امنیتی هدرها\n"
+        "• rDNS — Reverse DNS\n"
+        "• ASN — اطلاعات ASN\n"
+        "• robots — robots.txt و sitemap\n"
+        "• Wayback — آرشیو گذشته\n\n"
+        "**🛠 امنیتی:**\n"
+        "• Hash — MD5/SHA + Base64\n"
+        "• HIBP — تست پسورد لو رفته\n"
+        "• پسورد — تولید قوی\n"
+        "• JWT — Decode توکن\n"
+        "• QR — ساخت و خواندن\n"
+        "• EXIF — پاک کردن متادیتا\n"
+        "• Crack — شکستن هش\n"
+        "• URL Expand — باز کردن لینک کوتاه\n"
+        "• IOC — استخراج IP/URL/Email\n"
+        "• CVE — جستجوی آسیب‌پذیری\n"
+        "• WebTech — شناسایی فناوری\n"
+        "• SubEnum — کشف ساب‌دامنه منفعل\n\n"
+        "**🔍 SmartQuery:**\n"
+        "جستجو در دیتابیس‌های نفوذی\n"
+        "کد ملی، موبایل، کارت، نام\n\n"
+        "**👁 DeepEye:**\n"
+        "تحلیل فایل: متادیتا + Hash + داده حساس\n\n"
+        "**🔍 WhisperTrace:**\n"
+        "تحلیل روانشناختی متن"
+    ),
+    "admin": (
+        "👑 **مدیریت**\n\n"
+        "**دستورات:**\n"
+        "`/admin` — پنل اصلی\n"
+        "`/doctor` — بررسی سلامت\n"
+        "`/status` — وضعیت سیستم\n"
+        "`/backup` — بکاپ DB\n"
+        "`/broadcast متن` — همگانی\n"
+        "`/ban <id>` — بن\n"
+        "`/unban <id>` — آنبن\n"
+        "`/away متن` — دور از دسترس\n"
+        "`/back` — برگشت\n"
+        "`/reply <tid> متن` — پاسخ تیکت\n\n"
+        "**بخش‌ها:**\n"
+        "• 🎫 تیکت‌ها — پیام‌های کاربران\n"
+        "• 📢 Broadcast — ارسال همگانی\n"
+        "• 🩺 Doctor — بررسی سریع"
+    ),
+    "trouble": (
+        "🔧 **رفع مشکلات**\n\n"
+        "**AI جواب نمی‌دهد:**\n"
+        "→ `/ai` → 🧪 تست همه\n"
+        "→ چک کن کلید `gsk_` باشد (نه `xai-`)\n"
+        "→ Pollinations بدون کلید کار می‌کند\n\n"
+        "**سلف جواب نمی‌دهد:**\n"
+        "→ `/self` → وضعیت\n"
+        "→ مطمئن شو session موجود است\n"
+        "→ اگه نبود دوباره Login کن\n\n"
+        "**Business کار نمی‌کند:**\n"
+        "→ `/business` → Toggle روشن باشد\n"
+        "→ تلگرام → Settings → Business → Chatbots اضافه کن\n\n"
+        "**منو باز نمی‌شود:**\n"
+        "→ `/start` بزن\n"
+        "→ اگه ادمین نیستی، فقط AI chat داری\n\n"
+        "**خطای 409:**\n"
+        "→ webhook قبلی مانده\n"
+        "→ ربات خودکار پاک می‌کند\n\n"
+        "**خطای 401:**\n"
+        "→ توکن اشتباه\n"
+        "→ BotFather → /revoke → توکن جدید\n\n"
+        "**خطای Read timeout:**\n"
+        "→ فیلترینگ — پروکسی SOCKS5 تنظیم کن"
+    )
+}
 
-def _exec_sec_exif(m):
-if not m.photo and not m.document: return
-try:
-fid = m.photo[-1].file_id if m.photo else m.document.file_id
-data = bot.download_file(bot.get_file(fid).file_path)
-out = sec_exif_strip(data)
-if not out: bot.reply_to(m, "❌"); return
-out.name = "clean.png"; bot.send_document(m.chat.id, out, caption="🧹")
-except Exception as e: bot.reply_to(m, f"❌ {e}")
+@bot.callback_query_handler(func=lambda c: c.data.startswith("help:"))
+def cb_help(call):
+    key = call.data[5:]
+    txt = HELP_TEXT.get(key, HELP_TEXT["main"])
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("🧠 AI", callback_data="help:ai"),
+        InlineKeyboardButton("🧿 سلف", callback_data="help:self"),
+        InlineKeyboardButton("🛠 ابزارها", callback_data="help:tools"),
+        InlineKeyboardButton("👑 مدیریت", callback_data="help:admin"),
+        InlineKeyboardButton("🔧 رفع مشکل", callback_data="help:trouble"),
+        InlineKeyboardButton("🏠 خانه", callback_data="m:back"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_crack(m):
-if not m.text: return
-p, src = sec_crack(m.text)
-bot.reply_to(m, f"💥 {p} ({src})" if p else f"❌ {src}", parse_mode="Markdown")
+# ═══ BACK ═══
+@bot.callback_query_handler(func=lambda c: c.data == "m:back")
+def cb_back(call):
+    try: bot.edit_message_text(f"✨ **{OWNER}** ✨", call.message.chat.id, call.message.message_id, reply_markup=menu_main(call.from_user.id), parse_mode="Markdown")
+    except: bot.send_message(call.message.chat.id, "منو", reply_markup=menu_main(call.from_user.id))
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_urlx(m):
-if not m.text: return
-chain = sec_url_expand(m.text)
-bot.reply_to(m, "🔗\n" + "\n".join(f"{i+1}. {u}" for i, u in enumerate(chain)), parse_mode="Markdown")
+# ═══ TOOLS ═══
+@bot.callback_query_handler(func=lambda c: c.data == "m:tools")
+def cb_tools(call):
+    try: bot.edit_message_text("🛠 **ابزارها**", call.message.chat.id, call.message.message_id, reply_markup=menu_tools())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_ioc(m):
-if not m.text: return
-iocs = sec_iocs(m.text)
-txt = ""
-for k, v in iocs.items():
-if v: txt += f"{k} ({len(v)}):\n" + "\n".join(f"{x}" for x in list(v)[:5]) + "\n\n"
-bot.reply_to(m, txt or "❌", parse_mode="Markdown")
+@bot.callback_query_handler(func=lambda c: c.data == "m:net")
+def cb_net(call):
+    try: bot.edit_message_text("🌐 **اینترنت آزاد**", call.message.chat.id, call.message.message_id, reply_markup=menu_net())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_cve(m):
-if not m.text: return
-r = sec_cve(m.text)
-if not r: bot.reply_to(m, "❌"); return
-bot.reply_to(m, "\n\n".join(f"{x['id']}\n{x['summary']}" for x in r), parse_mode="Markdown")
+@bot.callback_query_handler(func=lambda c: c.data == "m:lib")
+def cb_lib(call):
+    try: bot.edit_message_text("📚 **کتابخانه**", call.message.chat.id, call.message.message_id, reply_markup=menu_lib())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_webtech(m):
-if not m.text: return
-bot.reply_to(m, sec_webtech(m.text))
+@bot.callback_query_handler(func=lambda c: c.data == "m:settings")
+def cb_set(call):
+    kb = InlineKeyboardMarkup().add(
+        InlineKeyboardButton("🌙 Away", callback_data="set:away"),
+        InlineKeyboardButton("☀️ برگشت", callback_data="set:back"),
+        InlineKeyboardButton("🏠", callback_data="m:back"))
+    try: bot.edit_message_text("⚙️ **تنظیمات**", call.message.chat.id, call.message.message_id, reply_markup=kb)
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_sec_subenum(m):
-if not m.text: return
-r = sec_subenum(m.text.strip())
-bot.reply_to(m, f"🔎 {len(r)}\n" + "\n".join(f"• {s}" for s in r[:30]) if r else "❌")
+@bot.callback_query_handler(func=lambda c: c.data == "set:away")
+def cb_set_away(call):
+    bot.send_message(call.message.chat.id, "پیام Away:")
+    bot.register_next_step_handler(call.message, lambda m: (db_set("away", m.text), bot.reply_to(m, "🌙")))
+    bot.answer_callback_query(call.id)
 
-def _exec_breach(m, field):
-if not m.text: return
-res, total = breach_search({field: m.text.strip()})
-if not res: bot.reply_to(m, "❌"); return
-txt = f"🔍 {total} نتیجه:\n\n"
-for i, r in enumerate(res, 1):
-txt += f"{i}. {r.get('full_name', '—')}\n🆔 {r.get('national_code', '—')}\n"
-if r.get("mobile") and r["mobile"] != "—": txt += f"📱 {r['mobile']}\n"
-if r.get("card_no") and r["card_no"] != "—": txt += f"💳 {fmt_card(r['card_no'])}\n"
-txt += "\n"
-bot.reply_to(m, txt, parse_mode="Markdown")
+@bot.callback_query_handler(func=lambda c: c.data == "set:back")
+def cb_set_back(call): db_del("away"); bot.answer_callback_query(call.id, "☀️")
 
-def _exec_lib_search(m):
-if not m.text: return
-q = m.text.strip()
-rows = db("SELECT * FROM library WHERE title LIKE ? OR content LIKE ? LIMIT 10", (f"%{q}%", f"%{q}%"))
-if not rows: bot.reply_to(m, "❌"); return
-bot.reply_to(m, f"🔍 {q}:\n\n" + "\n".join(f"📄 {r['title']}" for r in rows), parse_mode="Markdown")
+# ═══ PENTEST ═══
+@bot.callback_query_handler(func=lambda c: c.data == "p:menu")
+def cb_p(call):
+    try: bot.edit_message_text("🎯 **پنتست**", call.message.chat.id, call.message.message_id, reply_markup=menu_pentest())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _exec_deepeye(m):
-if not m.document and not m.photo: return
-try:
-fid = m.document.file_id if m.document else m.photo[-1].file_id
-fname = m.document.file_name if m.document else "photo.jpg"
-data = bot.download_file(bot.get_file(fid).file_path)
-r = deepeye(data, fname)
-txt = f"👁️ {r['name']}\n📦 {human_bytes(r['size'])}\n\n"
-if r["metadata"]:
-txt += "📋 Meta:\n" + "\n".join(f"• {k}: {v}" for k, v in r["metadata"].items()) + "\n\n"
-if r["sensitive"]:
-txt += "⚠️ حساس:\n" + "\n".join(f"• {s}" for s in r["sensitive"]) + "\n\n"
-txt += "🔑 Hashes:\n" + "\n".join(f"• {k}: {v}" for k, v in r["hashes"].items()) + "\n\n"
-txt += f"🧠 {r['ai'][:600]}"
-bot.reply_to(m, txt, parse_mode="Markdown")
-except Exception as e: bot.reply_to(m, f"❌ {e}")
+@bot.callback_query_handler(func=lambda c: c.data.startswith("p:run:"))
+def cb_p_run(call):
+    tool = call.data[6:]
+    bot.send_message(call.message.chat.id, f"🎯 {tool}\nهدف:")
+    bot.register_next_step_handler(call.message, lambda m: _ex_pentest(m, tool))
+    bot.answer_callback_query(call.id)
 
-def _exec_whisper(m):
-if not m.text: return
-r = whisper_analyze(m.text)
-s = r["styl"]
-txt = (f"🔍 Stylometry:\n"
-f"• {s['chars']} char | {s['words']} word | {s['unique']} unique\n"
-f"• Lex: {s['lex_rich']*100:.1f}% | Avg sent: {s['avg_sent']:.1f}\n\n"
-f"🧠 Profile:\n{r['profile']}")
-bot.reply_to(m, txt, parse_mode="Markdown")
+def _ex_pentest(m, tool):
+    if not m.text: return
+    t = clean_t(m.text); bot.send_chat_action(m.chat.id, "typing")
+    try:
+        if tool=="whois" and whois:
+            w = whois.whois(t)
+            r = f"🌐 **{t}**\nRegistrar: {w.registrar or '—'}\nCreated: {w.creation_date}\nExpires: {w.expiration_date}"
+        elif tool=="dns" and dns:
+            out=[]
+            for rec in ("A","AAAA","MX","NS","TXT","CNAME"):
+                try: a = dns.resolver.resolve(t, rec); out.append(f"{rec}: {', '.join(str(x) for x in a[:3])}")
+                except: out.append(f"{rec}: —")
+            r = "\n".join(out)
+        elif tool=="geo":
+            g = HTTP.get(f"http://ip-api.com/json/{t}", timeout=10).json()
+            r = f"📍 {g.get('country')}/{g.get('city')}\n{g.get('isp')}\n{g.get('org')}" if g.get("status")=="success" else "❌"
+        elif tool=="sub" and dns:
+            f=[]
+            for s in ("www","mail","api","dev","admin","test","cdn","app"):
+                try: dns.resolver.resolve(f"{s}.{t}","A"); f.append(f"✅ {s}.{t}")
+                except: pass
+            r = "\n".join(f) if f else "❌"
+        elif tool=="port":
+            try: ip = socket.gethostbyname(t)
+            except: r = "❌"; bot.reply_to(m, r); return
+            def _s(p):
+                try:
+                    with socket.socket() as s:
+                        s.settimeout(1)
+                        if s.connect_ex((ip,p))==0:
+                            try: return f"✅ {p} ({socket.getservbyport(p,'tcp')})"
+                            except: return f"✅ {p}"
+                except: pass
+            with ThreadPoolExecutor(max_workers=15) as ex:
+                res = [x for x in ex.map(_s, [21,22,23,25,53,80,110,443,445,993,3306,3389,5900,8080,8443]) if x]
+            r = f"🔓 {ip}\n" + "\n".join(res) if res else "❌"
+        elif tool=="ssl":
+            ctx = ssl.create_default_context()
+            with socket.create_connection((t,443), timeout=5) as s, ctx.wrap_socket(s, server_hostname=t) as ss:
+                c = ss.getpeercert(); iss = dict(x[0] for x in c.get("issuer",[]))
+                r = f"🔒 SSL\nIssuer: {iss.get('organizationName','—')}\nExpires: {c.get('notAfter')}"
+        elif tool=="dir":
+            def _d(d):
+                try:
+                    resp = HTTP.get(f"http://{t}/{d}/", timeout=3, allow_redirects=False)
+                    if resp.status_code==200: return f"✅ /{d}/"
+                    if resp.status_code==403: return f"🔒 /{d}/"
+                except: pass
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                res = [x for x in ex.map(_d, ["admin","login","backup","api","config",".git",".env"]) if x]
+            r = "\n".join(res) if res else "❌"
+        elif tool=="full":
+            parts=[]
+            try: parts.append(_ex_pentest_str(t, "whois"))
+            except: pass
+            try: parts.append(_ex_pentest_str(t, "dns"))
+            except: pass
+            try: parts.append(_ex_pentest_str(t, "port"))
+            except: pass
+            r = "\n\n".join(parts)
+        elif tool=="headers":
+            if not t.startswith("http"): t = "https://" + t
+            resp = HTTP.get(t, timeout=10, verify=False)
+            sec={"Strict-Transport-Security":"HSTS","Content-Security-Policy":"CSP","X-Frame-Options":"Anti-Click","X-Content-Type-Options":"Anti-MIME","Referrer-Policy":"Referrer"}
+            sc = sum(1 for h in sec if h.lower() in [k.lower() for k in resp.headers])
+            r = f"🔍 {t} ({resp.status_code})\nSecurity: {sc}/{len(sec)}"
+        elif tool=="rdns":
+            try: ip = socket.gethostbyname(t)
+            except: ip = t
+            try:
+                h,_,_ = socket.gethostbyaddr(ip); r = f"🔄 {ip}\n{h}"
+            except: r = f"❌ {ip}"
+        elif tool=="asn":
+            try: ip = socket.gethostbyname(t)
+            except: ip = t
+            j = HTTP.get(f"https://api.bgpview.io/ip/{ip}", timeout=10).json()
+            p = j.get("data",{}).get("prefixes",[])
+            r = f"🌐 AS{p[0]['asn']['asn']} ({p[0]['asn']['name']})" if p else "❌"
+        elif tool=="robots":
+            if not t.startswith("http"): t = "https://" + t
+            r = ""
+            for path in ("/robots.txt","/sitemap.xml"):
+                try:
+                    resp = HTTP.get(t.rstrip("/")+path, timeout=8, verify=False)
+                    r += f"**{path}** {'✅' if resp.status_code==200 else '❌'}\n"
+                except: r += f"**{path}** ❌\n"
+        elif tool=="wayback":
+            if not t.startswith("http"): t = "https://" + t
+            j = HTTP.get(f"http://archive.org/wayback/available?url={urllib.parse.quote(t)}", timeout=10).json()
+            s = j.get("archived_snapshots",{}).get("closest",{})
+            r = f"🕰 {s.get('timestamp','—')}\n{s.get('url','—')}"
+        else: r = "❌ ابزار ناشناخته"
+    except Exception as e: r = f"❌ {e}"
+    bot.reply_to(m, r, parse_mode="Markdown")
 
-def _exec_capsule(m):
-if not m.text or "|" not in m.text: bot.reply_to(m, "❌ فرمت: YYYY-MM-DDTHH:MM | متن"); return
-when, txt = [x.strip() for x in m.text.split("|", 1)]
-try: datetime.fromisoformat(when)
-except: bot.reply_to(m, "❌ فرمت تاریخ اشتباه"); return
-cid = db("INSERT INTO capsules(user_id,chat_id,text,send_at,created_at) VALUES (?,?,?,?,?)",
-(m.from_user.id, m.chat.id, txt, when, datetime.now().isoformat()))
-bot.reply_to(m, f"✅ کپسول #{cid} ثبت شد برای {when}")
+def _ex_pentest_str(t, tool):
+    try:
+        if tool=="whois" and whois:
+            w = whois.whois(t); return f"Whois: {w.registrar}"
+        if tool=="dns" and dns:
+            try: return f"A: {dns.resolver.resolve(t,'A')[0]}"
+            except: return "DNS: —"
+        if tool=="port":
+            try: ip = socket.gethostbyname(t)
+            except: return "Port: —"
+            r=[]
+            for p in (80,443,22):
+                try:
+                    with socket.socket() as s:
+                        s.settimeout(1)
+                        if s.connect_ex((ip,p))==0: r.append(str(p))
+                except: pass
+            return f"Ports open: {','.join(r) or '—'}"
+    except: return f"{tool}: —"
 
-def _exec_self_login(m):
-phone = (m.text or "").strip()
-if not phone.startswith("+"): bot.reply_to(m, "❌ با + شروع کن"); return
-bot.reply_to(m, "⏳...")
-fut = SELF.submit(SELF.login(phone, m.from_user.id))
-def _done(f):
-try: txt, _ = f.result(timeout=240)
-except Exception as e: txt = f"❌ {e}"
-bot.send_message(m.chat.id, txt)
-threading.Thread(target=_done, args=(fut,), daemon=True).start()
+# ═══ SECURITY ═══
+@bot.callback_query_handler(func=lambda c: c.data == "s:menu")
+def cb_s(call):
+    try: bot.edit_message_text("🛠 **امنیتی**", call.message.chat.id, call.message.message_id, reply_markup=menu_sec())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data.startswith("s:"))
+def cb_s_run(call):
+    k = call.data[2:]
+    prompts = {"hash":"`action text`\nb64enc,b64dec,md5,sha256,urlenc","hibp":"پسورد:","pwd":"طول (خالی=16):",
+               "jwt":"JWT:","qr":"متن/URL:","qrread":"عکس QR:","exif":"عکس:","crack":"هش:",
+               "urlx":"URL:","ioc":"متن:","cve":"CVE/محصول:","webtech":"URL:","subenum":"دامنه:","pwdaudit":"لیست پسوردها (خط‌به‌خط):"}
+    if k not in prompts: bot.answer_callback_query(call.id); return
+    bot.send_message(call.message.chat.id, prompts[k])
+    bot.register_next_step_handler(call.message, lambda m: _ex_sec(m, k))
+    bot.answer_callback_query(call.id)
 
-CAPSULE SCHEDULER (bot side)
+def _ex_sec(m, k):
+    try:
+        if k=="hash":
+            if not m.text: return
+            p = m.text.split(maxsplit=1)
+            if len(p)<2: return
+            a, t = p[0].lower(), p[1]
+            if a=="b64enc": r = base64.b64encode(t.encode()).decode()
+            elif a=="b64dec": r = base64.b64decode(t.encode()).decode()
+            elif a=="urlenc": r = urllib.parse.quote(t)
+            elif a in ("md5","sha1","sha256","sha512"):
+                hh = hashlib.new(a); hh.update(t.encode()); r = hh.hexdigest()
+            else: r = "❌"
+            bot.reply_to(m, f"`{r}`", parse_mode="Markdown")
+        elif k=="hibp":
+            if not m.text: return
+            hh = hashlib.sha1(m.text.encode()).hexdigest().upper()
+            resp = HTTP.get(f"https://api.pwnedpasswords.com/range/{hh[:5]}", timeout=5)
+            cnt = 0
+            for ln in resp.text.splitlines():
+                if ln.split(":")[0] == hh[5:]: cnt = int(ln.split(":")[1]); break
+            try: bot.delete_message(m.chat.id, m.message_id)
+            except: pass
+            bot.reply_to(m, f"{'⚠️ لو رفته!' if cnt else '✅ لو نرفته'} ({cnt:,})")
+        elif k=="pwd":
+            n = int(m.text.strip()) if m.text.strip().isdigit() else 16
+            cs = string.ascii_letters + string.digits + "!@#$%^&*"
+            bot.reply_to(m, f"🎲 `{''.join(secrets.choice(cs) for _ in range(n))}`", parse_mode="Markdown")
+        elif k=="jwt":
+            try:
+                p = m.text.split("."); hh = json.loads(base64.urlsafe_b64decode(p[0] + "=="))
+                pl = json.loads(base64.urlsafe_b64decode(p[1] + "=="))
+                bot.reply_to(m, f"**Header:**\n```\n{json.dumps(hh,indent=2)}\n```\n**Payload:**\n```\n{json.dumps(pl,indent=2)}\n```", parse_mode="Markdown")
+            except: bot.reply_to(m, "❌")
+        elif k=="qr":
+            if not qrcode: bot.reply_to(m, "❌ qrcode نصب نیست"); return
+            img = qrcode.make(m.text); buf = io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0); buf.name = "qr.png"
+            bot.send_photo(m.chat.id, buf)
+        elif k=="qrread":
+            if not m.photo or not pyzbar: bot.reply_to(m, "❌ pyzbar نصب نیست"); return
+            data = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
+            img = Image.open(io.BytesIO(data)); res = pyzbar(img)
+            bot.reply_to(m, "\n".join(f"📷 {r.data.decode()}" for r in res) if res else "❌")
+        elif k=="exif":
+            if not m.photo or not Image: bot.reply_to(m, "❌"); return
+            data = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
+            img = Image.open(io.BytesIO(data)); clean = Image.new(img.mode, img.size); clean.putdata(list(img.getdata()))
+            buf = io.BytesIO(); clean.save(buf, format="PNG"); buf.seek(0); buf.name = "clean.png"
+            bot.send_document(m.chat.id, buf, caption="🧹 EXIF حذف شد")
+        elif k=="crack":
+            h = m.text.strip().lower()
+            if len(h) == 32:
+                resp = HTTP.get(f"https://www.nitrxgen.net/md5db/{h}", timeout=10)
+                if resp.status_code == 200 and resp.text.strip(): bot.reply_to(m, f"💥 `{resp.text.strip()}`", parse_mode="Markdown"); return
+            bot.reply_to(m, "❌ پیدا نشد")
+        elif k=="urlx":
+            chain = [m.text.strip()]
+            if not chain[0].startswith("http"): chain[0] = "https://" + chain[0]
+            try:
+                for _ in range(10):
+                    resp = HTTP.head(chain[-1], timeout=10, allow_redirects=False, verify=False)
+                    if resp.status_code in (301,302,303,307,308) and "Location" in resp.headers:
+                        nx = urllib.parse.urljoin(chain[-1], resp.headers["Location"])
+                        if nx in chain: break
+                        chain.append(nx)
+                    else: break
+            except: pass
+            bot.reply_to(m, "\n".join(f"{i+1}. `{u}`" for i,u in enumerate(chain)), parse_mode="Markdown")
+        elif k=="ioc":
+            iocs = {"IP": set(), "Domain": set(), "URL": set(), "Email": set(), "MD5": set()}
+            t = m.text
+            for mt in re.finditer(r'https?://[^\s<>"\'()]+', t): iocs["URL"].add(mt.group())
+            for mt in re.finditer(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', t): iocs["Email"].add(mt.group())
+            for mt in re.finditer(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', t):
+                try: socket.inet_aton(mt.group()); iocs["IP"].add(mt.group())
+                except: pass
+            for mt in re.finditer(r'\b[a-fA-F0-9]{32}\b', t): iocs["MD5"].add(mt.group())
+            txt = ""
+            for kk, vv in iocs.items():
+                if vv: txt += f"**{kk}** ({len(vv)}):\n" + "\n".join(f"`{x}`" for x in list(vv)[:5]) + "\n\n"
+            bot.reply_to(m, txt or "❌", parse_mode="Markdown")
+        elif k=="cve":
+            try:
+                j = HTTP.get(f"https://cve.circl.lu/api/search/{urllib.parse.quote(m.text.strip())}", timeout=10).json()
+                r = "\n\n".join(f"**{x.get('id','')}**\n{x.get('summary','')[:200]}" for x in j[:5])
+                bot.reply_to(m, r or "❌", parse_mode="Markdown")
+            except: bot.reply_to(m, "❌")
+        elif k=="webtech":
+            url = m.text.strip()
+            if not url.startswith("http"): url = "https://" + url
+            resp = HTTP.get(url, timeout=10, verify=False, headers={"User-Agent":"Mozilla/5.0"})
+            tech = []
+            if resp.headers.get("Server"): tech.append(f"Server: {resp.headers['Server']}")
+            if resp.headers.get("X-Powered-By"): tech.append(f"Powered: {resp.headers['X-Powered-By']}")
+            bot.reply_to(m, "\n".join(f"• {t}" for t in tech) if tech else "❌")
+        elif k=="subenum":
+            try:
+                j = HTTP.get(f"https://crt.sh/?q=%25.{m.text.strip()}&output=json", timeout=15).json()
+                subs = set()
+                for e in j:
+                    for s in e.get("name_value","").split("\n"):
+                        s = s.strip().lstrip("*.")
+                        if s and m.text.strip() in s: subs.add(s)
+                bot.reply_to(m, "\n".join(f"• {s}" for s in sorted(subs)[:30]) or "❌")
+            except: bot.reply_to(m, "❌")
+        elif k=="pwdaudit":
+            if not m.text: return
+            lines = [x.strip() for x in m.text.split("\n") if x.strip()]
+            out = "🔑 **آدیت:**\n\n"
+            for pw in lines[:20]:
+                hh = hashlib.sha1(pw.encode()).hexdigest().upper()
+                try:
+                    resp = HTTP.get(f"https://api.pwnedpasswords.com/range/{hh[:5]}", timeout=3)
+                    cnt = 0
+                    for ln in resp.text.splitlines():
+                        if ln.split(":")[0] == hh[5:]: cnt = int(ln.split(":")[1]); break
+                    out += f"{'🔴' if cnt else '🟢'} `{pw[:20]}` ({cnt:,})\n"
+                except: out += f"⚪ `{pw[:20]}`\n"
+                time.sleep(0.2)
+            bot.reply_to(m, out, parse_mode="Markdown")
+    except Exception as e: bot.reply_to(m, f"❌ {e}")
 
-═══════════════════════════════════════════════════════════════════════════
+# ═══ SMARTQUERY ═══
+@bot.callback_query_handler(func=lambda c: c.data == "q:menu")
+def cb_q(call):
+    try: bot.edit_message_text("🔍 **SmartQuery**", call.message.chat.id, call.message.message_id, reply_markup=menu_sq())
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _capsule_loop():
-while not SHUTDOWN.is_set():
-try:
-now = datetime.now().isoformat()
-for r in db("SELECT * FROM capsules WHERE sent=0 AND send_at<=?", (now,)):
-try:
-bot.send_message(r["chat_id"], f"⏰ کپسول زمان:\n\n{r['text']}", parse_mode="Markdown")
-db("UPDATE capsules SET sent=1 WHERE id=?", (r["id"],))
-except: pass
-except: pass
-SHUTDOWN.wait(30)
+@bot.callback_query_handler(func=lambda c: c.data.startswith("q:fld:"))
+def cb_q_fld(call):
+    f = call.data[6:]
+    bot.send_message(call.message.chat.id, f"🔍 {f}:")
+    bot.register_next_step_handler(call.message, lambda m: _ex_q(m, f))
+    bot.answer_callback_query(call.id)
 
-═══════════════════════════════════════════════════════════════════════════
+def _ex_q(m, f):
+    if not m.text: return
+    if not os.path.isdir(BREACH_DIR) or not os.listdir(BREACH_DIR):
+        bot.reply_to(m, "❌ دیتابیس breach خالی است (فایل .db در data/breach/ بذار)"); return
+    rows = []
+    exact = {"national_code","card_no","mobile","account_number"}
+    for dbp in [os.path.join(BREACH_DIR,x) for x in os.listdir(BREACH_DIR) if x.endswith(".db")]:
+        try:
+            c = _cx(dbp)
+            cond = f"{f}=?" if f in exact else f"{f} LIKE ?"
+            p = m.text.strip() if f in exact else f"%{m.text.strip()}%"
+            for r in c.execute(f"SELECT * FROM people WHERE {cond} LIMIT 50", (p,)):
+                rows.append({k: (r[k] or "—") for k in r.keys()})
+            c.close()
+        except: pass
+    if not rows: bot.reply_to(m, "❌"); return
+    txt = f"🔍 **{len(rows)} نتیجه:**\n\n"
+    for i, r in enumerate(rows[:8], 1):
+        txt += f"{i}. **{r.get('full_name','—')}**\n🆔 {r.get('national_code','—')}\n"
+        if r.get("mobile") and r["mobile"] != "—": txt += f"📱 {r['mobile']}\n"
+        if r.get("card_no") and r["card_no"] != "—": txt += f"💳 {r['card_no']}\n"
+        txt += "\n"
+    buf = io.BytesIO(json.dumps(rows[:50], ensure_ascii=False, indent=2).encode()); buf.name = "results.json"
+    bot.reply_to(m, txt, parse_mode="Markdown")
+    bot.send_document(m.chat.id, buf, caption=f"📊 {len(rows)} نتایج کامل")
 
-AI CACHE CLEANUP
+# ═══ LIBRARY ═══
+@bot.callback_query_handler(func=lambda c: c.data.startswith("l:all:"))
+def cb_l_all(call):
+    p = int(call.data[6:]); per = 5
+    rows = db("SELECT * FROM library ORDER BY id DESC LIMIT ? OFFSET ?", (per, p*per))
+    total = db1("SELECT COUNT(*) c FROM library")["c"]
+    if not rows: bot.edit_message_text("خالی", call.message.chat.id, call.message.message_id); return
+    txt = f"📚 صفحه {p+1}\n\n"
+    kb = InlineKeyboardMarkup(row_width=1)
+    for r in rows:
+        txt += f"📄 **{r['title'][:40]}** (👍{r['likes']})\n"
+        kb.add(InlineKeyboardButton(r["title"][:30], callback_data=f"l:view:{r['id']}"))
+    nav = []
+    if p>0: nav.append(InlineKeyboardButton("◀️", callback_data=f"l:all:{p-1}"))
+    if (p+1)*per < total: nav.append(InlineKeyboardButton("▶️", callback_data=f"l:all:{p+1}"))
+    if nav: kb.add(*nav)
+    kb.add(InlineKeyboardButton("🔙", callback_data="m:lib"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data.startswith("l:view:"))
+def cb_l_view(call):
+    lid = int(call.data[7:]); r = db1("SELECT * FROM library WHERE id=?", (lid,))
+    if not r: return
+    db("UPDATE library SET views=views+1 WHERE id=?", (lid,))
+    txt = f"📄 **{r['title']}**\n👍{r['likes']} 👁{r['views']+1}\n\n{(r['content'] or '')[:3000]}"
+    kb = InlineKeyboardMarkup().add(InlineKeyboardButton("👍 لایک", callback_data=f"l:like:{lid}"), InlineKeyboardButton("🔙", callback_data="m:lib"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
 
-def _cache_cleanup():
-while not SHUTDOWN.is_set():
-try:
-db("DELETE FROM ai_cache WHERE created_at < ?", (time.time() - 3600,))
-db("DELETE FROM msg_history WHERE created_at < ?", ((datetime.now() - timedelta(days=7)).isoformat(),))
-except: pass
-SHUTDOWN.wait(3600)
+@bot.callback_query_handler(func=lambda c: c.data.startswith("l:like:"))
+def cb_l_like(call):
+    db("UPDATE library SET likes=likes+1 WHERE id=?", (int(call.data[7:]),))
+    bot.answer_callback_query(call.id, "👍")
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data == "l:search")
+def cb_l_search(call):
+    bot.send_message(call.message.chat.id, "🔍 کلمه:")
+    bot.register_next_step_handler(call.message, _ex_lib_search)
+    bot.answer_callback_query(call.id)
 
-WEBHOOK / POLLING
+def _ex_lib_search(m):
+    if not m.text: return
+    q = m.text.strip()
+    rows = db("SELECT * FROM library WHERE title LIKE ? OR content LIKE ? LIMIT 10", (f"%{q}%", f"%{q}%"))
+    if not rows: bot.reply_to(m, "❌"); return
+    bot.reply_to(m, "\n".join(f"📄 {r['title']}" for r in rows), parse_mode="Markdown")
 
-═══════════════════════════════════════════════════════════════════════════
+@bot.callback_query_handler(func=lambda c: c.data == "l:upload")
+def cb_l_upload(call):
+    if not is_admin(call.from_user.id): return
+    bot.send_message(call.message.chat.id, "فایل یا متن بفرست (برای فایل، کپشن: `عنوان | برچسب‌ها`):")
+    bot.register_next_step_handler(call.message, _ex_lib_up)
+    bot.answer_callback_query(call.id)
 
-def run_webhook():
-if not Flask: logger.error("Flask نصب نیست"); return
-app = Flask(name)
-@app.route("/health")
-def health(): return {"ok": True, "uptime": int(time.time()-START), "self": SELF.ready}
-@app.route(f"/webhook/{TOKEN}", methods=["POST"])
-def wh():
-if WEBHOOK_SECRET and request_flask.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != WEBHOOK_SECRET:
-abort_flask(403)
-try:
-u = Update.de_json(request_flask.get_data(as_text=True))
-bot.process_new_updates([u]); return "ok", 200
-except Exception as e: logger.error(f"wh: {e}"); return "err", 500
-app.run(host="0.0.0.0", port=WEBHOOK_PORT, threaded=True)
+def _ex_lib_up(m):
+    if not is_admin(m.from_user.id): return
+    try:
+        if m.document:
+            fname = m.document.file_name or "file"
+            fp = os.path.join(LIB_DIR, f"{int(time.time())}_{fname}")
+            data = bot.download_file(bot.get_file(m.document.file_id).file_path)
+            with open(fp, "wb") as f: f.write(data)
+            title, tags = fname, ""
+            if m.caption and "|" in m.caption:
+                title, tags = [x.strip() for x in m.caption.split("|", 1)]
+            db("INSERT INTO library(title,content,file_type,file_path,uploaded_by,uploaded_at,tags) VALUES (?,?,?,?,?,?,?)",
+               (title, "", m.document.mime_type, fp, m.from_user.id, datetime.now().isoformat(), tags))
+            bot.reply_to(m, "✅ آپلود شد")
+        elif m.text:
+            title, tags, content = "متن", "", m.text
+            for line in m.text.split("\n"):
+                if line.startswith("عنوان:"): title = line.split(":",1)[1].strip()
+                elif line.startswith("برچسب:"): tags = line.split(":",1)[1].strip()
+            db("INSERT INTO library(title,content,file_type,uploaded_by,uploaded_at,tags) VALUES (?,?,?,?,?,?)",
+               (title, content, "text", m.from_user.id, datetime.now().isoformat(), tags))
+            bot.reply_to(m, f"✅ `{title}` ذخیره شد")
+    except Exception as e: bot.reply_to(m, f"❌ {e}")
 
+# ═══ DEEPEYE / WHISPER ═══
+@bot.callback_query_handler(func=lambda c: c.data == "de:menu")
+def cb_de(call):
+    kb = InlineKeyboardMarkup().add(InlineKeyboardButton("📤 فایل", callback_data="de:up"), InlineKeyboardButton("🔙", callback_data="m:tools"))
+    try: bot.edit_message_text("👁 **DeepEye**", call.message.chat.id, call.message.message_id, reply_markup=kb)
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "de:up")
+def cb_de_up(call):
+    bot.send_message(call.message.chat.id, "فایل:")
+    bot.register_next_step_handler(call.message, _ex_de)
+    bot.answer_callback_query(call.id)
+
+def _ex_de(m):
+    if not m.document and not m.photo: return
+    try:
+        fid = m.document.file_id if m.document else m.photo[-1].file_id
+        fn = m.document.file_name if m.document else "photo.jpg"
+        data = bot.download_file(bot.get_file(fid).file_path)
+    except Exception as e: bot.reply_to(m, f"❌ {e}"); return
+    text = ""
+    ext = os.path.splitext(fn)[1].lower()
+    try:
+        if ext == ".pdf" and PyPDF2:
+            for p in PyPDF2.PdfReader(io.BytesIO(data)).pages: text += (p.extract_text() or "") + "\n"
+        elif ext in (".txt",".json",".csv",".md",".py",".js",".html"): text = data.decode("utf-8", errors="ignore")
+    except: pass
+    hashes = {"MD5": hashlib.md5(data).hexdigest(), "SHA1": hashlib.sha1(data).hexdigest(), "SHA256": hashlib.sha256(data).hexdigest()}
+    sens = []
+    for label, pat in [("کد ملی", r'\b\d{10}\b'), ("کارت", r'\b(?:6037|6104|6273|5022)\d{12}\b'), ("موبایل", r'\b(?:0|98)?9\d{9}\b'), ("API Key", r'sk-[A-Za-z0-9_-]{20,}'), ("JWT", r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'), ("Email", r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')]:
+        mm = re.findall(pat, text, re.I)
+        if mm: sens.append(f"{label}: {', '.join(list(set(mm))[:3])}")
+    ai_out = ai_ask(f"خلاصه ۲ خط + نوع + سطح خطر:\n{text[:1500]}", max_tokens=200) if text else "—"
+    txt = f"👁 **{fn}**\n📦 {hb(len(data))}\n\n🔑 {hashes['SHA256'][:32]}\n"
+    if sens: txt += "\n⚠️ حساس:\n" + "\n".join(sens) + "\n"
+    if ai_out: txt += f"\n🧠 {ai_out[:500]}"
+    bot.reply_to(m, txt, parse_mode="Markdown")
+
+@bot.callback_query_handler(func=lambda c: c.data == "w:menu")
+def cb_w(call):
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("📝 متن", callback_data="w:text"),
+        InlineKeyboardButton("📸 عکس", callback_data="w:img"),
+        InlineKeyboardButton("🔙", callback_data="m:tools"))
+    try: bot.edit_message_text("🔍 **WhisperTrace**", call.message.chat.id, call.message.message_id, reply_markup=kb)
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "w:text")
+def cb_w_text(call):
+    bot.send_message(call.message.chat.id, "متن:")
+    bot.register_next_step_handler(call.message, _ex_w_text)
+    bot.answer_callback_query(call.id)
+
+def _ex_w_text(m):
+    if not m.text: return
+    t = m.text
+    words = re.findall(r'\w+', t); sents = [s for s in re.split(r'[.!?…]+', t) if s.strip()]
+    styl = {"chars": len(t), "words": len(words), "uniq": len(set(w.lower() for w in words)), "avg": sum(len(s.split()) for s in sents)/max(1, len(sents))}
+    prof = ai_ask(f"تحلیل روانشناختی (شخصیت/وضعیت):\n{t[:1200]}", max_tokens=300)
+    txt = f"🔍 **Stylometry:**\n{styl['chars']} char | {styl['words']} word | {styl['uniq']} unique | {styl['avg']:.1f} avg\n\n🧠 **Profile:**\n{prof or '—'}"
+    bot.reply_to(m, txt, parse_mode="Markdown")
+
+@bot.callback_query_handler(func=lambda c: c.data == "w:img")
+def cb_w_img(call):
+    bot.send_message(call.message.chat.id, "تصویر:")
+    bot.register_next_step_handler(call.message, _ex_w_img)
+    bot.answer_callback_query(call.id)
+
+def _ex_w_img(m):
+    if not m.photo: return
+    data = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
+    meta = {}
+    if Image:
+        try:
+            img = Image.open(io.BytesIO(data)); ex = img._getexif()
+            if ex:
+                for tid, v in ex.items():
+                    tag = ExifTags.TAGS.get(tid, tid)
+                    if tag in ("DateTime","Make","Model","Software"): meta[tag] = str(v)
+        except: pass
+    bot.reply_to(m, "📋 Metadata:\n" + ("\n".join(f"• {k}: {v}" for k,v in meta.items()) if meta else "—"), parse_mode="Markdown")
+
+# ═══ CAPSULES ═══
+@bot.callback_query_handler(func=lambda c: c.data == "cap:menu")
+def cb_cap(call):
+    rows = db("SELECT * FROM capsules WHERE user_id=? AND sent=0 ORDER BY send_at LIMIT 20", (call.from_user.id,))
+    txt = "⏰ **کپسول‌های زمان**\n\n" + ("\n".join(f"`#{r['id']}` {r['send_at']} {r['text'][:30]}" for r in rows) if rows else "خالی") + "\n\nبرای ساخت جدید 👇"
+    kb = InlineKeyboardMarkup().add(InlineKeyboardButton("➕ جدید", callback_data="cap:new"), InlineKeyboardButton("🔙", callback_data="m:back"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "cap:new")
+def cb_cap_new(call):
+    bot.send_message(call.message.chat.id, "فرمت: `YYYY-MM-DDTHH:MM | متن`\nمثال: `2026-01-01T00:00 | سال نو مبارک`", parse_mode="Markdown")
+    bot.register_next_step_handler(call.message, _ex_cap)
+    bot.answer_callback_query(call.id)
+
+def _ex_cap(m):
+    if not m.text or "|" not in m.text: bot.reply_to(m, "❌ فرمت"); return
+    when, txt = [x.strip() for x in m.text.split("|", 1)]
+    try: datetime.fromisoformat(when)
+    except: bot.reply_to(m, "❌ تاریخ"); return
+    cid = db("INSERT INTO capsules(user_id,chat_id,text,send_at,created_at) VALUES (?,?,?,?,?)", (m.from_user.id, m.chat.id, txt, when, datetime.now().isoformat()))
+    bot.reply_to(m, f"✅ #{cid} ثبت شد برای {when}")
+
+def _cap_loop():
+    while not SHUTDOWN.is_set():
+        try:
+            for r in db("SELECT * FROM capsules WHERE sent=0 AND send_at<=?", (datetime.now().isoformat(),)):
+                try: bot.send_message(r["chat_id"], f"⏰ **کپسول:**\n\n{r['text']}", parse_mode="Markdown"); db("UPDATE capsules SET sent=1 WHERE id=?", (r["id"],))
+                except: pass
+        except: pass
+        SHUTDOWN.wait(30)
+
+# ═══ SELF PANEL ═══
+@bot.callback_query_handler(func=lambda c: c.data == "self:panel")
+def cb_self(call):
+    if not is_admin(call.from_user.id): return
+    s = SELF.status()
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("🟢 Toggle", callback_data="self:toggle"),
+        InlineKeyboardButton("🔑 Login", callback_data="self:login"),
+        InlineKeyboardButton("📋 Rules", callback_data="self:rules"),
+        InlineKeyboardButton("⚔️ Enemies", callback_data="self:enemies"),
+        InlineKeyboardButton("🔇 Mutes", callback_data="self:mutes"),
+        InlineKeyboardButton("🔐 Sessions", callback_data="self:sessions"),
+        InlineKeyboardButton("🏠 خانه", callback_data="m:back"))
+    txt = f"🧿 **Self**\n\nReady: {'✅' if s['ready'] else '❌'}\nEnabled: {'🟢' if s['enabled'] else '🔴'}\nAcc: @{s['me'] or '—'}\nRules: {s['rules']} | Enemies: {s['enemies']} | Mutes: {s['mutes']}"
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:toggle")
+def cb_self_tog(call):
+    cur = "1" if SELF.status()["enabled"] else "0"
+    self_set("enabled", "0" if cur=="1" else "1")
+    bot.answer_callback_query(call.id, "✅")
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:login")
+def cb_self_login(call):
+    if not is_admin(call.from_user.id): return
+    bot.send_message(call.message.chat.id, "📱 شماره با + (مثل +98912...):")
+    bot.register_next_step_handler(call.message, _ex_login)
+    bot.answer_callback_query(call.id)
+
+def _ex_login(m):
+    phone = (m.text or "").strip()
+    if not phone.startswith("+"): bot.reply_to(m, "❌ با +"); return
+    bot.reply_to(m, "⏳")
+    fut = SELF.submit(SELF.login(phone, m.from_user.id))
+    def _d(f):
+        try: txt, _ = f.result(timeout=240)
+        except Exception as e: txt = f"❌ {e}"
+        bot.send_message(m.chat.id, txt)
+    threading.Thread(target=_d, args=(fut,), daemon=True).start()
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:rules")
+def cb_self_rules(call):
+    rows = db("SELECT * FROM rules ORDER BY id DESC LIMIT 20", path=SELF_DB)
+    txt = "📋 **Rules:**\n\n" + ("\n".join(f"`#{r['id']}` {r['pattern']} → {r['reply'][:30]}" for r in rows) if rows else "خالی")
+    kb = InlineKeyboardMarkup().add(InlineKeyboardButton("➕ افزودن", callback_data="self:radd"), InlineKeyboardButton("🔙", callback_data="self:panel"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:radd")
+def cb_self_radd(call):
+    bot.send_message(call.message.chat.id, "فرمت: `کلمه | پاسخ`")
+    bot.register_next_step_handler(call.message, _ex_radd)
+    bot.answer_callback_query(call.id)
+
+def _ex_radd(m):
+    if not m.text or "|" not in m.text: return
+    kw, rp = [x.strip() for x in m.text.split("|", 1)]
+    rid = db("INSERT INTO rules(pattern,reply,created_at) VALUES (?,?,?)", (kw, rp, datetime.now().isoformat()), path=SELF_DB)
+    bot.reply_to(m, f"✅ #{rid}")
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:enemies")
+def cb_self_en(call):
+    rows = db("SELECT * FROM enemies LIMIT 30", path=SELF_DB)
+    txt = "⚔️ **Enemies:**\n" + ("\n".join(f"`{r['user_id']}`" for r in rows) if rows else "خالی")
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel")), parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:mutes")
+def cb_self_mut(call):
+    rows = db("SELECT * FROM mutes LIMIT 30", path=SELF_DB)
+    txt = "🔇 **Mutes:**\n" + ("\n".join(f"`{r['user_id']}`" for r in rows) if rows else "خالی")
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="self:panel")), parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "self:sessions")
+def cb_self_ses(call):
+    bot.answer_callback_query(call.id, "⏳")
+    SELF.panel_sessions(call.message.chat.id)
+
+# ═══ BUSINESS ═══
+@bot.callback_query_handler(func=lambda c: c.data == "biz:panel")
+def cb_biz(call):
+    if not is_admin(call.from_user.id): return
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("🟢 Toggle", callback_data="biz:toggle"),
+        InlineKeyboardButton("🔗 Conns", callback_data="biz:conns"),
+        InlineKeyboardButton("🏠 خانه", callback_data="m:back"))
+    txt = f"💼 **Business**\n\nوضعیت: {'🟢' if biz_on() else '🔴'}\nاتصال: {len(BIZ)}"
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "biz:toggle")
+def cb_biz_tog(call):
+    cur = "1" if biz_on() else "0"; db_set("business_enabled", "0" if cur=="1" else "1")
+    bot.answer_callback_query(call.id, "✅")
+
+@bot.callback_query_handler(func=lambda c: c.data == "biz:conns")
+def cb_biz_conns(call):
+    txt = "🔗 **اتصال‌ها:**\n\n" + ("\n".join(f"🟢 @{i['un'] or i['uid']}" for i in BIZ.values()) if BIZ else "خالی")
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="biz:panel")), parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+# ═══ ADMIN ═══
+@bot.callback_query_handler(func=lambda c: c.data == "adm:panel")
+def cb_adm(call):
+    if not is_admin(call.from_user.id): return
+    u = db1("SELECT COUNT(*) c FROM users")["c"]; t = db1("SELECT COUNT(*) c FROM tickets WHERE status='open'")["c"]
+    txt = f"👑 **مدیریت**\n\n👥 {u} کاربر\n🎫 {t} تیکت باز\n⏱ {ht(time.time()-START_TIME)}"
+    kb = InlineKeyboardMarkup(row_width=2).add(
+        InlineKeyboardButton("📢 Broadcast", callback_data="adm:bc"),
+        InlineKeyboardButton("🎫 Tickets", callback_data="adm:tickets"),
+        InlineKeyboardButton("🩺 Doctor", callback_data="adm:doc"),
+        InlineKeyboardButton("🏠 خانه", callback_data="m:back"))
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "adm:tickets")
+def cb_adm_t(call):
+    rows = db("SELECT * FROM tickets WHERE status='open' LIMIT 20")
+    txt = "🎫 **تیکت‌ها:**\n" + ("\n".join(f"#{r['id']} `{r['user_id']}` {r['message'][:40]}" for r in rows) if rows else "خالی")
+    try: bot.edit_message_text(txt, call.message.chat.id, call.message.message_id, reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🔙", callback_data="adm:panel")), parse_mode="Markdown")
+    except: pass
+    bot.answer_callback_query(call.id)
+
+@bot.callback_query_handler(func=lambda c: c.data == "adm:bc")
+def cb_adm_bc(call):
+    bot.send_message(call.message.chat.id, "متن broadcast:")
+    bot.register_next_step_handler(call.message, lambda m: _ex_bc(m))
+    bot.answer_callback_query(call.id)
+
+def _ex_bc(m):
+    if not m.text: return
+    ok = 0
+    for u in db("SELECT chat_id FROM users"):
+        try: bot.send_message(u["chat_id"], m.text); ok += 1; time.sleep(0.05)
+        except: pass
+    bot.reply_to(m, f"✅ {ok}")
+
+@bot.callback_query_handler(func=lambda c: c.data == "adm:doc")
+def cb_adm_doc(call):
+    checks = [f"AI: {len([p for p in AI.status_all() if p['icon']=='🟢'])}/{len(AI.providers)}",
+              f"Self: {'✅' if SELF.ready else '❌'}",
+              f"Biz: {len(BIZ)}", f"Uptime: {ht(time.time()-START_TIME)}"]
+    bot.answer_callback_query(call.id, " | ".join(checks), show_alert=True)
+
+# ═══ NET ═══
+@bot.callback_query_handler(func=lambda c: c.data == "net:scan")
+def cb_net_scan(call):
+    bot.send_message(call.message.chat.id, "دامنه یا IP:")
+    bot.register_next_step_handler(call.message, _ex_net_scan)
+    bot.answer_callback_query(call.id)
+
+def _ex_net_scan(m):
+    if not m.text: return
+    t = clean_t(m.text)
+    try:
+        ips = [a["data"] for a in HTTP.get(f"https://dns.google/resolve?name={t}&type=A", timeout=5).json().get("Answer",[]) if a.get("type")==1]
+    except: ips = []
+    if not ips: bot.reply_to(m, "❌"); return
+    bot.reply_to(m, f"🌐 {t}\n" + "\n".join(f"• `{ip}`" for ip in ips), parse_mode="Markdown")
+
+@bot.callback_query_handler(func=lambda c: c.data == "net:dns")
+def cb_net_dns(call):
+    bot.send_message(call.message.chat.id, "دامنه:")
+    bot.register_next_step_handler(call.message, lambda m: _ex_pentest(m, "dns"))
+    bot.answer_callback_query(call.id)
+
+# ═══ AUTO CLEANUP ═══
+def _cleanup_loop():
+    while not SHUTDOWN.is_set():
+        try:
+            db("DELETE FROM ai_cache WHERE created_at < ?", (time.time()-3600,))
+            db("DELETE FROM msg_history WHERE created_at < ?", ((datetime.now()-timedelta(days=7)).isoformat(),))
+        except: pass
+        SHUTDOWN.wait(3600)
+
+# ═══ POLLING / WEBHOOK ═══
 def run_polling():
-try: bot.delete_webhook(drop_pending_updates=True)
-except Exception as e: logger.warning(f"del_wh: {e}")
-bot.infinity_polling(timeout=30, long_polling_timeout=25,
-allowed_updates=["message","callback_query","edited_message",
-"business_connection","business_message"])
+    try: bot.delete_webhook(drop_pending_updates=True)
+    except: pass
+    bot.infinity_polling(timeout=30, long_polling_timeout=25,
+                         allowed_updates=["message","callback_query","edited_message","business_connection","business_message"])
 
-def shutdown_handler(signum=None, frame=None):
-logger.info("⏹ shutting down...")
-SHUTDOWN.set()
-try: bot.stop_polling()
-except: pass
-sys.exit(0)
+def shutdown_handler(sig=None, fr=None):
+    logger.info("⏹ shutting down..."); SHUTDOWN.set()
+    try: bot.stop_polling()
+    except: pass
+    sys.exit(0)
 
-═══════════════════════════════════════════════════════════════════════════
-
-MAIN
-
-═══════════════════════════════════════════════════════════════════════════
-
-if name == "main":
-logger.info("🚀 MR_SIAVASH ELITE v6.0 starting...")
-signal.signal(signal.SIGINT, shutdown_handler)
-try: signal.signal(signal.SIGTERM, shutdown_handler)
-except: pass
-atexit.register(shutdown_handler)
-
-# Load plugins  
-load_plugins()  
-
-# Start background workers  
-threading.Thread(target=_capsule_loop, daemon=True).start()  
-threading.Thread(target=_cache_cleanup, daemon=True).start()  
-
-if WEBHOOK_URL:  
-    logger.info(f"webhook: {WEBHOOK_URL}")  
-    try:  
-        bot.set_webhook(url=f"{WEBHOOK_URL}/webhook/{TOKEN}",  
-                        secret_token=WEBHOOK_SECRET,  
-                        allowed_updates=["message","callback_query","edited_message",  
-                                         "business_connection","business_message"])  
-    except Exception as e: logger.error(f"set_wh: {e}")  
-    run_webhook()  
-else:  
-    logger.info("polling mode")  
+if __name__ == "__main__":
+    logger.info("🚀 MR_SIAVASH ELITE v8.0 starting...")
+    signal.signal(signal.SIGINT, shutdown_handler)
+    try: signal.signal(signal.SIGTERM, shutdown_handler)
+    except: pass
+    atexit.register(shutdown_handler)
+    threading.Thread(target=_cap_loop, daemon=True).start()
+    threading.Thread(target=_cleanup_loop, daemon=True).start()
+    # Load plugins
+    plugin_dir = os.path.join(BASE, "data", "plugins")
+    if os.path.isdir(plugin_dir):
+        for fn in os.listdir(plugin_dir):
+            if fn.endswith(".py") and not fn.startswith("_"):
+                try:
+                    spec = importlib.util.spec_from_file_location(fn[:-3], os.path.join(plugin_dir, fn))
+                    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+                    if hasattr(mod, "register"): mod.register(bot, db, ai_ask); logger.info(f"🔌 {fn}")
+                except Exception as e: logger.warning(f"plugin {fn}: {e}")
+    if WEBHOOK_URL:
+        logger.info(f"webhook: {WEBHOOK_URL}")
+        try: bot.set_webhook(url=f"{WEBHOOK_URL}/webhook/{TOKEN}", secret_token=WEBHOOK_SECRET)
+        except: pass
     run_polling()
