@@ -12,8 +12,18 @@ class FakeBackend:
 
 
 class FakeKeyring:
-    def __init__(self, priority: float = 1):
-        self.backend = type("Backend", (), {"priority": priority})()
+    def __init__(
+        self,
+        priority: float = 1,
+        backend_module: str = "keyring.backends.Windows",
+        backend_name: str = "WinVaultKeyring",
+    ):
+        backend_type = type(
+            backend_name,
+            (),
+            {"priority": priority, "__module__": backend_module},
+        )
+        self.backend = backend_type()
         self.values: dict[tuple[str, str], str] = {}
 
     def get_keyring(self):
@@ -52,6 +62,30 @@ class SessionCredentialStoreTests(unittest.TestCase):
 
     def test_untrusted_keyring_backend_fails_closed(self):
         store = SessionCredentialStore(12345, keyring_api=FakeKeyring(priority=0))
+        with self.assertRaisesRegex(RuntimeError, "No trusted OS credential store"):
+            store.set("telethon-session-secret")
+
+    def test_plaintext_keyring_is_rejected_even_with_positive_priority(self):
+        store = SessionCredentialStore(
+            12345,
+            keyring_api=FakeKeyring(
+                priority=0.5,
+                backend_module="keyrings.alt.file",
+                backend_name="PlaintextKeyring",
+            ),
+        )
+        with self.assertRaisesRegex(RuntimeError, "No trusted OS credential store"):
+            store.set("telethon-session-secret")
+
+    def test_unknown_custom_backend_is_rejected_even_with_high_priority(self):
+        store = SessionCredentialStore(
+            12345,
+            keyring_api=FakeKeyring(
+                priority=10,
+                backend_module="custom.keyring",
+                backend_name="CustomKeyring",
+            ),
+        )
         with self.assertRaisesRegex(RuntimeError, "No trusted OS credential store"):
             store.set("telethon-session-secret")
 
