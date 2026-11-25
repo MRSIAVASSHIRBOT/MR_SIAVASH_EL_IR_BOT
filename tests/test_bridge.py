@@ -288,6 +288,7 @@ class TaskSubmissionTests(unittest.TestCase):
         }
         payload.update(overrides)
         return {
+            "job_id": "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
             "telegram_user_id": 123456789,
             "chat_id": 123456789,
             "payload": payload,
@@ -318,6 +319,10 @@ class TaskSubmissionTests(unittest.TestCase):
         })
         self.assertEqual(calls[0][3], "access-secret")
         self.assertEqual(calls[0][4], {"Idempotency-Key": "telegram-update-12345"})
+        self.assertEqual(
+            calls[0][5]["correlation_id"],
+            "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
+        )
         self.assertIn("تأیید مالک", reply)
         self.assertNotIn("access-secret", reply)
 
@@ -347,6 +352,7 @@ class TaskResultTests(unittest.TestCase):
 
     def _job(self, task_id):
         return {
+            "job_id": "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
             "telegram_user_id": 123456789,
             "chat_id": 123456789,
             "payload": {"command": "task_result", "task_id": task_id},
@@ -565,3 +571,108 @@ class HubUnauthorizedRecoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BridgeJobCorrelationPropagationTests(unittest.TestCase):
+    def test_only_canonical_worker_job_uuid_is_accepted_as_correlation_id(self):
+        from bridge import canonical_bridge_correlation_id
+
+        canonical = "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2"
+        self.assertEqual(canonical_bridge_correlation_id(canonical), canonical)
+        self.assertIsNone(canonical_bridge_correlation_id(canonical.upper()))
+        self.assertIsNone(canonical_bridge_correlation_id("not-a-uuid"))
+        self.assertIsNone(
+            canonical_bridge_correlation_id("00000000-0000-0000-0000-000000000000")
+        )
+
+    def test_job_correlation_is_propagated_to_hub_for_task_operations(self):
+        bridge = TaskSubmissionTests()._bridge(["status:read", "tasks:create"])
+        calls = []
+
+        def hub_request(
+            path, method="GET", payload=None, access_token=None,
+            extra_headers=None, request_id=None, correlation_id=None,
+        ):
+            calls.append((path, request_id, correlation_id))
+            return {
+                "task_id": "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
+                "status": "queued",
+            }
+
+        bridge._hub_request = hub_request
+        bridge.process_job(TaskSubmissionTests()._job())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0][2], "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2"
+        )
+
+    def test_authenticated_401_refresh_reuses_same_job_correlation(self):
+        bridge = LocalBridge.__new__(LocalBridge)
+        bridge.config = type("Config", (), {"telegram_owner_id": 123456789})()
+        bridge._refresh_session = lambda session, correlation_id=None: session.update(
+            access_token="new-access"
+        )
+        calls = []
+
+        def hub_request(
+            path, method="GET", payload=None, access_token=None,
+            extra_headers=None, request_id=None, correlation_id=None,
+        ):
+            calls.append((path, access_token, request_id, correlation_id))
+            if len(calls) == 1:
+                raise HubHTTPError(401)
+            return {"ok": True}
+
+        bridge._hub_request = hub_request
+        correlation_id = "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2"
+        bridge._hub_authenticated_request(
+            "/integrations/telegram/status",
+            {"access_token": "expired-access", "refresh_token": "refresh-secret"},
+            correlation_id=correlation_id,
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][2], calls[1][2])
+        self.assertEqual(calls[0][3], correlation_id)
+        self.assertEqual(calls[1][3], correlation_id)
+
+    def test_reserved_auth_and_trace_headers_cannot_be_overridden(self):
+        bridge = LocalBridge.__new__(LocalBridge)
+        bridge.config = type("Config", (), {
+            "hub_base_url": "http://127.0.0.1:8000",
+            "telegram_owner_id": 123456789,
+        })()
+        calls = []
+
+        def capture(url, method, body, headers, **kwargs):
+            calls.append(headers)
+            return {"ok": True}
+
+        correlation_id = "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2"
+        with patch("bridge.request_json", side_effect=capture):
+            bridge._hub_request(
+                "/integrations/telegram/status",
+                access_token="trusted-access",
+                extra_headers={
+                    "Authorization": "Bearer attacker",
+                    "X-Telegram-User-Id": "999999999",
+                    "X-Request-ID": "caller-controlled",
+                    "X-Correlation-ID": "caller-controlled",
+                    "Idempotency-Key": "valid-idempotency-key",
+                },
+                correlation_id=correlation_id,
+            )
+        self.assertEqual(calls[0]["Authorization"], "Bearer trusted-access")
+        self.assertEqual(calls[0]["X-Telegram-User-Id"], "123456789")
+        self.assertNotEqual(calls[0]["X-Request-ID"], "caller-controlled")
+        self.assertEqual(calls[0]["X-Correlation-ID"], correlation_id)
+        self.assertEqual(calls[0]["Idempotency-Key"], "valid-idempotency-key")
+
+    def test_job_with_invalid_correlation_id_is_rejected_before_hub_access(self):
+        bridge = TaskSubmissionTests()._bridge(["status:read", "tasks:create"])
+        calls = []
+        bridge._hub_request = lambda *args, **kwargs: calls.append((args, kwargs))
+        job = TaskSubmissionTests()._job()
+        job["job_id"] = "caller-supplied-invalid"
+        reply = bridge.process_job(job)
+        self.assertIn("شناسه هم‌بستگی نامعتبر", reply)
+        self.assertEqual(calls, [])
