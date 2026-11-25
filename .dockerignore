@@ -1,0 +1,29 @@
+# Git metadata and local developer state
+.git
+.github
+.venv
+venv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+node_modules/
+
+# Runtime secrets and local environment files
+.env
+.env.*
+SIA.env
+SIA.env.*
+cloudflare/.dev.vars
+cloudflare/wrangler.dev.jsonc
+.wrangler/
+cloudflare/.wrangler/
+
+# Runtime databases, sessions, logs and generated user data
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.session
+*.log
