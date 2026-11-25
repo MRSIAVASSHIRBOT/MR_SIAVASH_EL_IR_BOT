@@ -156,7 +156,7 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 
 - `GET /health` liveness است و عمداً هیچ جزئیات پیکربندی یا Secret برنمی‌گرداند.
 - `GET /admin/metrics` فقط با `Authorization: Bearer MONITORING_READ_SECRET` کار می‌کند و شمارش state صف‌ها و outcome/میانگین زمان تلاش‌های ۲۴ ساعت اخیر را برمی‌گرداند؛ این endpoint read-only است و هیچ شناسهٔ کاربر/چت/Job، متن، payload، یا جزئیات خطا را خروجی نمی‌دهد. Secret آن مستقل از `DELIVERY_REVIEW_SECRET` است.
-- `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و اجرای موفق `SELECT 1` در D1 را بررسی می‌کند. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
+- `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و `SELECT 1` را بررسی می‌کند؛ سپس با شش query ثابت `LIMIT 0` وجود جدول‌ها و ستون‌های موردنیاز session، queue، delivery attempts، nonce و delivery review را بدون خواندن هیچ ردیفی اعتبارسنجی می‌کند. نبود migration یا schema ناقص فقط پاسخ عمومی `not_ready` می‌دهد و نام جدول/ستون افشا نمی‌شود. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
 - Worker structured log eventهایی مانند `telegram_update_failed` و `bridge_request_failed` را می‌نویسد؛ متن پیام، pairing code، token و payload در log قرار نمی‌گیرد.
 - D1 جدول `telegram_delivery_attempts` مرجع audit ارسال است. state فعلی صف از `telegram_processed_updates` و `telegram_jobs` قابل مشاهده است.
 - Wrangler sample، Workers Observability را برای logs/traces فعال می‌کند. در داشبورد Cloudflare نرخ 4xx/5xx، CPU، invocation، D1 errors و Cron failures را پایش کن.
@@ -174,7 +174,7 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 - Webhook آزمایشی با `/start`، `/pairinfo` و `/pair` بررسی شود.
 - EL_AI با pairing واقعی و فقط scopeهای لازم، `/hub`، `/tasks` و یک Task کم‌ریسک را end-to-end پردازش کند.
 - یک مسیر Telegram 429 و یک نتیجهٔ مبهم در محیط تست بررسی شود؛ مسیر مبهم نباید replay خودکار کند.
-- B11: secret نامعتبر باید پیش از D1 رد شود؛ فهرست قرنطینه metadata-only باشد؛ تصمیم دستی و audit اتمیک شوند؛ stale review برابر 409 و هیچ تصمیمی replay خودکار نسازد.
+- B11: secret نامعتبر باید پیش از D1 رد شود؛ فهرست قرنطینه metadata-only باشد؛ تصمیم دستی و audit اتمیک شوند؛ stale review برابر 409 و هیچ تصمیمی replay خودکار نسازد. readiness هم باید با schema کامل 200 و با جدول/ستون یا migration مفقود 503 بدهد، بدون افشای جزئیات داخلی.
 - تنها پس از ثبت شواهد بالا، plan مستقل برای backup/migration/deployment تولید تهیه شود.
 
 در این شاخه تست‌های CI و شبیه‌سازی E2E انجام می‌شوند؛ ارسال واقعی Telegram، اتصال live به Hub، تغییر D1 تولید و deployment در این تغییرات اجرا نشده‌اند.
