@@ -1,19 +1,27 @@
 
 
-import os, re, json, time, random, string, sqlite3, threading, asyncio, hashlib, ast, logging, tempfile
-from datetime import datetime, timedelta
+import ast
+import asyncio
+import hashlib
+import logging
+import os
+import random
+import re
+import sqlite3
+import threading
+import time
 from dataclasses import dataclass, field
-from typing import Optional, Callable
+from datetime import datetime
 
 logger = logging.getLogger("self")
 
 try:
-    from telethon import TelegramClient, events, functions, errors
+    from telethon import TelegramClient, errors, events, functions
     from telethon.sessions import StringSession
     from telethon.tl.functions.account import UpdateProfileRequest, UpdateStatusRequest
     from telethon.tl.functions.users import GetFullUserRequest
     TELETHON_AVAILABLE = True
-except Exception:
+except ImportError:
     TELETHON_AVAILABLE = False
     TelegramClient = events = functions = errors = None
     StringSession = None
@@ -43,7 +51,7 @@ class SessionCredentialStore:
                 raise RuntimeError("No trusted OS credential store is available; refusing plaintext session storage.")
         except RuntimeError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - third-party keyring backends expose varying exception types.
             raise RuntimeError("The OS credential store is unavailable.") from exc
         return api
 
@@ -51,7 +59,7 @@ class SessionCredentialStore:
         api = self._api()
         try:
             return api.get_password(self.SERVICE_NAME, self.account) or ""
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - normalize platform-specific credential-store failures.
             raise RuntimeError("Could not read the Telegram session from the OS credential store.") from exc
 
     def set(self, session_string):
@@ -62,7 +70,7 @@ class SessionCredentialStore:
             api.set_password(self.SERVICE_NAME, self.account, session_string)
             if api.get_password(self.SERVICE_NAME, self.account) != session_string:
                 raise RuntimeError("The OS credential store did not confirm the saved session.")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - normalize platform-specific credential-store failures.
             raise RuntimeError("Could not securely store the Telegram session in the OS credential store.") from exc
 
 
@@ -295,16 +303,16 @@ class SelfEngine:
         try:
             self.loop.run_until_complete(self._boot())
             self.loop.run_forever()
-        except Exception as e:
-            logger.error(f"loop: {e}")
+        except Exception as exc:  # noqa: BLE001 - isolate unexpected event-loop failures.
+            logger.error("Self-Bot event loop failed: %s", type(exc).__name__)
 
     async def _boot(self):
         if not self.cfg.session_string:
             return
         try:
             await self._connect(self.cfg.session_string)
-        except Exception as e:
-            logger.error(f"boot: {e}")
+        except Exception as exc:  # noqa: BLE001 - startup depends on version-specific Telethon/network errors.
+            logger.error("Self-Bot startup failed: %s", type(exc).__name__)
 
     async def _connect(self, session_string):
         self.client = TelegramClient(StringSession(session_string), self.cfg.api_id, self.cfg.api_hash,
@@ -326,8 +334,8 @@ class SelfEngine:
         try:
             if self.client and self.client.is_connected():
                 await self.client.disconnect()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - a stale connection must not block a fresh login attempt.
+            logger.warning("Previous Telethon connection cleanup failed: %s", type(exc).__name__)
         client = TelegramClient(StringSession(""), self.cfg.api_id, self.cfg.api_hash, flood_sleep_threshold=60)
         try:
             await client.connect()
@@ -350,8 +358,9 @@ class SelfEngine:
             return f"✅ فعال — @{getattr(self.me, 'username', self.me.id)}", True
         except errors.PhoneCodeInvalidError:
             return "❌ کد اشتباه", False
-        except Exception as e:
-            return f"❌ {e}", False
+        except Exception as exc:  # noqa: BLE001 - login errors vary across Telegram/Telethon versions.
+            logger.warning("Telethon login failed: %s", type(exc).__name__)
+            return "❌ ورود انجام نشد؛ وضعیت اتصال و گزارش محلی را بررسی کن.", False
 
     async def _ask_admin(self, admin_id, prompt, timeout=180):
         fut = self.loop.create_future()
@@ -385,8 +394,9 @@ class SelfEngine:
         except errors.FloodWaitError as e:
             self.gate.trip(e.seconds)
             return None
-        except Exception as e:
+        except Exception as exc:  # noqa: BLE001 - keep one failed Telegram send from terminating the loop.
             self._stats["errors"] += 1
+            logger.warning("Self-Bot send failed: %s", type(exc).__name__)
             return None
 
     async def on_incoming(self, event):
@@ -408,13 +418,13 @@ class SelfEngine:
                     if event.is_private:
                         try:
                             await self.client.block_user(sid)
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - Telegram moderation actions may be unavailable.
+                            logger.warning("Self-Bot moderation action failed: %s", type(exc).__name__)
                     elif event.is_group:
                         try:
                             await event.delete()
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - Telegram moderation actions may be unavailable.
+                            logger.warning("Self-Bot moderation action failed: %s", type(exc).__name__)
                     return
 
             if self.db.one("SELECT 1 FROM self_mutes WHERE user_id=?", (sid,)):
@@ -441,10 +451,11 @@ class SelfEngine:
                     if ans:
                         await self._send(event.chat_id, ans, reply_to=event.id)
                         self._stats["replied"] += 1
-                except Exception:
-                    pass
-        except Exception as e:
+                except Exception as exc:  # noqa: BLE001 - keep AI provider failures local to this update.
+                    logger.warning("Self-Bot AI reply failed: %s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - isolate malformed updates and Telethon event failures.
             self._stats["errors"] += 1
+            logger.warning("Self-Bot update failed: %s", type(exc).__name__)
 
     def migrate_legacy_session_to_keyring(self, confirmed=False):
         """Move an old SQLite session only after an explicit caller confirmation."""
@@ -474,8 +485,9 @@ class SelfEngine:
                 for a in res.authorizations[:15]:
                     out += f"• {a.device_model} | {a.platform} | {a.country} | {a.ip}\n"
                 await self._send(chat_id, out[:3500])
-            except Exception as e:
-                await self._send(chat_id, f"❌ {e}")
+            except Exception as exc:  # noqa: BLE001 - hide sensitive session metadata and API details.
+                logger.warning("Telegram session listing failed: %s", type(exc).__name__)
+                await self._send(chat_id, "❌ خواندن نشست‌ها انجام نشد.")
         return self.submit(_go())
 
 
@@ -493,9 +505,9 @@ def build_engine(api_id, api_hash, session_string, db_path, admin_ids, owner_nam
         if session_string:
             store.set(str(session_string))
         cfg.session_string = store.get()
-    except Exception as e:
+    except Exception as exc:  # noqa: BLE001 - OS credential backends have platform-specific failures.
         # Fail closed: never fall back to a plaintext session value in SQLite or config.
-        logger.error("secure Telegram session storage unavailable: %s", e)
+        logger.error("Secure Telegram session storage unavailable: %s", type(exc).__name__)
         cfg.session_string = ""
     _ENGINE = SelfEngine(cfg, bot=bot, ai_fn=ai_fn, session_store=store)
     if _ENGINE.db.one("SELECT 1 FROM self_config WHERE key='session_string'"):
