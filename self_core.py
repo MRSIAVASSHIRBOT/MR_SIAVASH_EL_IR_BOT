@@ -20,6 +20,52 @@ except Exception:
     UpdateProfileRequest = UpdateStatusRequest = GetFullUserRequest = None
 
 
+class SessionCredentialStore:
+    """Store Telethon user sessions in the trusted OS credential manager only."""
+
+    SERVICE_NAME = "MR_SIAVASH_EL_IR_BOT"
+
+    def __init__(self, api_id, keyring_api=None):
+        self.account = f"telethon-user-session:{int(api_id or 0)}"
+        self._keyring_api = keyring_api
+
+    def _api(self):
+        if self._keyring_api is not None:
+            api = self._keyring_api
+        else:
+            try:
+                import keyring as api
+            except ImportError as exc:
+                raise RuntimeError("The keyring package is required for secure Telegram session storage.") from exc
+        try:
+            backend = api.get_keyring()
+            if float(getattr(backend, "priority", 0)) <= 0:
+                raise RuntimeError("No trusted OS credential store is available; refusing plaintext session storage.")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError("The OS credential store is unavailable.") from exc
+        return api
+
+    def get(self):
+        api = self._api()
+        try:
+            return api.get_password(self.SERVICE_NAME, self.account) or ""
+        except Exception as exc:
+            raise RuntimeError("Could not read the Telegram session from the OS credential store.") from exc
+
+    def set(self, session_string):
+        if not isinstance(session_string, str) or not session_string or len(session_string) > 16384:
+            raise ValueError("The Telegram session value is invalid.")
+        api = self._api()
+        try:
+            api.set_password(self.SERVICE_NAME, self.account, session_string)
+            if api.get_password(self.SERVICE_NAME, self.account) != session_string:
+                raise RuntimeError("The OS credential store did not confirm the saved session.")
+        except Exception as exc:
+            raise RuntimeError("Could not securely store the Telegram session in the OS credential store.") from exc
+
+
 @dataclass
 class SelfConfig:
     api_id: int = 0
@@ -110,6 +156,8 @@ class SelfDB:
         return r["value"] if r else default
 
     def set(self, k, v):
+        if k == "session_string":
+            raise ValueError("Telegram user sessions must be stored in the OS credential store, not SQLite.")
         self.x("REPLACE INTO self_config (key, value) VALUES (?,?)", (k, str(v)))
 
     def flag(self, k, default=False):
@@ -199,10 +247,13 @@ def safe_calc(expr):
 
 
 class SelfEngine:
-    def __init__(self, cfg: SelfConfig, bot=None, ai_fn=None):
+    def __init__(self, cfg: SelfConfig, bot=None, ai_fn=None, session_store=None):
         self.cfg = cfg
         self.bot = bot
         self.ai_fn = ai_fn
+        self.session_store = session_store or SessionCredentialStore(cfg.api_id)
+        if cfg.session_string:
+            self.session_store.set(cfg.session_string)
         self.db = SelfDB(cfg.db_path)
         self.rules = RuleEngine(self.db)
         self.gate = FloodGate(cfg.max_sends_per_min, cfg.flood_cap_seconds)
@@ -262,7 +313,9 @@ class SelfEngine:
         if not await self.client.is_user_authorized():
             raise RuntimeError("unauthorized")
         self.me = await self.client.get_me()
-        self.cfg.session_string = self.client.session.save()
+        session_string = self.client.session.save()
+        self.session_store.set(session_string)
+        self.cfg.session_string = session_string
         self.client.add_event_handler(self.on_incoming, events.NewMessage(incoming=True))
         self.ready = True
         logger.info(f"self ready @{getattr(self.me, 'username', self.me.id)}")
@@ -289,8 +342,9 @@ class SelfEngine:
                 await client.sign_in(password=pwd.strip())
             self.client = client
             self.me = await client.get_me()
-            self.cfg.session_string = client.session.save()
-            self.db.set("session_string", self.cfg.session_string)
+            session_string = client.session.save()
+            self.session_store.set(session_string)
+            self.cfg.session_string = session_string
             client.add_event_handler(self.on_incoming, events.NewMessage(incoming=True))
             self.ready = True
             return f"✅ فعال — @{getattr(self.me, 'username', self.me.id)}", True
@@ -392,6 +446,21 @@ class SelfEngine:
         except Exception as e:
             self._stats["errors"] += 1
 
+    def migrate_legacy_session_to_keyring(self, confirmed=False):
+        """Move an old SQLite session only after an explicit caller confirmation."""
+        if not confirmed:
+            raise ValueError("Explicit confirmation is required before migrating the legacy SQLite session.")
+        row = self.db.one("SELECT value FROM self_config WHERE key='session_string'")
+        if not row or not row["value"]:
+            return False
+        legacy_session = str(row["value"])
+        self.session_store.set(legacy_session)
+        if self.session_store.get() != legacy_session:
+            raise RuntimeError("The OS credential store did not verify the migrated session.")
+        self.db.x("DELETE FROM self_config WHERE key='session_string'")
+        self.cfg.session_string = legacy_session
+        return True
+
     def panel_send(self, chat_id, text):
         if not self.loop:
             return None
@@ -417,12 +486,23 @@ def build_engine(api_id, api_hash, session_string, db_path, admin_ids, owner_nam
     global _ENGINE
     cfg = SelfConfig(
         api_id=int(api_id or 0), api_hash=api_hash or "",
-        session_string=session_string or "", db_path=db_path,
+        session_string="", db_path=db_path,
         admin_ids=admin_ids or [], owner_name=owner_name)
-    _ENGINE = SelfEngine(cfg, bot=bot, ai_fn=ai_fn)
-    saved = _ENGINE.db.get("session_string")
-    if saved and not cfg.session_string:
-        cfg.session_string = saved
+    store = SessionCredentialStore(cfg.api_id)
+    try:
+        if session_string:
+            store.set(str(session_string))
+        cfg.session_string = store.get()
+    except Exception as e:
+        # Fail closed: never fall back to a plaintext session value in SQLite or config.
+        logger.error("secure Telegram session storage unavailable: %s", e)
+        cfg.session_string = ""
+    _ENGINE = SelfEngine(cfg, bot=bot, ai_fn=ai_fn, session_store=store)
+    if _ENGINE.db.one("SELECT 1 FROM self_config WHERE key='session_string'"):
+        logger.warning(
+            "A legacy plaintext Telegram session exists in SQLite. It was not loaded or deleted; "
+            "use the explicit migration method after reviewing the credential store."
+        )
     _ENGINE.start()
     return _ENGINE
 
