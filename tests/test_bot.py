@@ -3,8 +3,8 @@ import os
 import unittest
 from http.server import ThreadingHTTPServer
 from threading import Thread
-from urllib.request import urlopen
 from unittest.mock import patch
+from urllib.request import urlopen
 
 from bot import (
     BotConfigurationError,
