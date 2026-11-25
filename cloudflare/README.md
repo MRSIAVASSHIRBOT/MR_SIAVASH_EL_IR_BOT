@@ -105,6 +105,7 @@ npx wrangler d1 execute mr-siavash-el-ir-bot-dev-state --local --file cloudflare
 - `TELEGRAM_WEBHOOK_SECRET`: اجباری برای اعتبارسنجی هدر Telegram.
 - `QUEUE_ENCRYPTION_KEY`: دقیقاً ۳۲ بایت تصادفی، با Base64URL بدون padding؛ لازم برای صف Bridge.
 - `DELIVERY_REVIEW_SECRET`: secret مستقل ۳۲ تا ۱۲۸ کاراکتری برای endpoint بازبینی قرنطینه؛ فقط در Cloudflare Secret Store و با دسترسی محدود نگهداری شود.
+- `MONITORING_READ_SECRET`: secret مستقل ۳۲ تا ۱۲۸ کاراکتری برای endpoint فقط‌خواندنی metrics؛ با Secret مربوط به بازبینی قرنطینه مشترک نباشد و فقط در Cloudflare Secret Store نگهداری شود.
 - `BRIDGE_SHARED_SECRET`: حداقل ۳۲ کاراکتر تصادفی؛ باید با `TELEGRAM_BRIDGE_SHARED_SECRET` در EL_AI یکسان باشد.
 - `WEBHOOK_SETUP_SECRET`: اختیاری و موقت، فقط برای endpoint ثبت webhook؛ پس از ثبت موفق حذف شود.
 
@@ -154,6 +155,7 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 ## Health، Monitoring و Logging
 
 - `GET /health` liveness است و عمداً هیچ جزئیات پیکربندی یا Secret برنمی‌گرداند.
+- `GET /admin/metrics` فقط با `Authorization: Bearer MONITORING_READ_SECRET` کار می‌کند و شمارش state صف‌ها و outcome/میانگین زمان تلاش‌های ۲۴ ساعت اخیر را برمی‌گرداند؛ این endpoint read-only است و هیچ شناسهٔ کاربر/چت/Job، متن، payload، یا جزئیات خطا را خروجی نمی‌دهد. Secret آن مستقل از `DELIVERY_REVIEW_SECRET` است.
 - `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و اجرای موفق `SELECT 1` در D1 را بررسی می‌کند. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
 - Worker structured log eventهایی مانند `telegram_update_failed` و `bridge_request_failed` را می‌نویسد؛ متن پیام، pairing code، token و payload در log قرار نمی‌گیرد.
 - D1 جدول `telegram_delivery_attempts` مرجع audit ارسال است. state فعلی صف از `telegram_processed_updates` و `telegram_jobs` قابل مشاهده است.

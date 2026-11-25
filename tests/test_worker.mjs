@@ -337,6 +337,105 @@ test("Telegram edge readiness is unaffected by malformed optional Bridge configu
   });
 });
 
+function monitoringDb({ fail = false } = {}) {
+  const queries = [];
+  return {
+    queries,
+    prepare(sql) {
+      return {
+        all: async () => {
+          queries.push(sql);
+          if (fail) throw new Error("database unavailable");
+          if (sql.includes("FROM telegram_jobs GROUP BY state")) {
+            return { results: [
+              { state: "pending", count: 2 },
+              { state: "delivery_unknown", count: 1 },
+              { state: "done", count: 5 },
+            ] };
+          }
+          if (sql.includes("FROM telegram_processed_updates GROUP BY state")) {
+            return { results: [
+              { state: "processing", count: 1 },
+              { state: "done", count: 10 },
+            ] };
+          }
+          if (sql.includes("FROM telegram_delivery_attempts")) {
+            return { results: [
+              { outcome: "delivered", count: 5, avg_duration_seconds: 0.42 },
+              { outcome: "ambiguous", count: 1, avg_duration_seconds: 0 },
+              { outcome: "started", count: 1, avg_duration_seconds: null },
+            ] };
+          }
+          throw new Error("unexpected monitoring query");
+        },
+      };
+    },
+  };
+}
+
+test("authenticated monitoring endpoint returns only bounded aggregate metrics", async () => {
+  const secret = "monitoring-read-secret-that-is-at-least-32-characters";
+  const DB = monitoringDb();
+  const response = await worker.fetch(new Request("https://worker.example/admin/metrics", {
+    headers: { Authorization: `Bearer ${secret}` },
+  }), { MONITORING_READ_SECRET: secret, DB });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.status, "ok");
+  assert.equal(body.service, "mr-siavash-el-ir-bot-edge");
+  assert.equal(body.window_seconds, 86400);
+  assert.deepEqual(body.queues.jobs_by_state, {
+    pending: 2, leased: 0, sending: 0, delivery_unknown: 1, done: 5, failed: 0, expired: 0,
+  });
+  assert.deepEqual(body.queues.updates_by_state, {
+    processing: 1, retry: 0, sending: 0, delivery_unknown: 0, done: 10, failed: 0, expired: 0,
+  });
+  assert.deepEqual(body.delivery_attempts_24h.by_outcome.delivered, {
+    count: 5, average_duration_seconds: 0.42,
+  });
+  assert.deepEqual(body.delivery_attempts_24h.by_outcome.ambiguous, {
+    count: 1, average_duration_seconds: 0,
+  });
+  assert.deepEqual(body.delivery_attempts_24h.by_outcome.rejected, {
+    count: 0, average_duration_seconds: null,
+  });
+  assert.equal(DB.queries.length, 3);
+  assert.ok(DB.queries.every((sql) => !/chat_id|telegram_user_id|payload_ciphertext|resource_id/i.test(sql)));
+  const serialized = JSON.stringify(body);
+  assert.doesNotMatch(serialized, /chat_id|telegram_user_id|payload_ciphertext|resource_id|secret/i);
+});
+
+test("monitoring endpoint fails closed before database access without its own valid bearer secret", async () => {
+  let touched = false;
+  const DB = { prepare() { touched = true; throw new Error("must not query"); } };
+  const missing = await worker.fetch(
+    new Request("https://worker.example/admin/metrics"),
+    { DB },
+  );
+  assert.equal(missing.status, 503);
+  const unauthorized = await worker.fetch(new Request("https://worker.example/admin/metrics", {
+    headers: { Authorization: "Bearer wrong-monitoring-secret" },
+  }), {
+    MONITORING_READ_SECRET: "monitoring-read-secret-that-is-at-least-32-characters",
+    DB,
+  });
+  assert.equal(unauthorized.status, 401);
+  const wrongMethod = await worker.fetch(new Request("https://worker.example/admin/metrics", {
+    method: "POST",
+  }), {});
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(touched, false);
+});
+
+test("monitoring endpoint returns a generic unavailable response when aggregate queries fail", async () => {
+  const secret = "monitoring-read-secret-that-is-at-least-32-characters";
+  const response = await worker.fetch(new Request("https://worker.example/admin/metrics", {
+    headers: { Authorization: `Bearer ${secret}` },
+  }), { MONITORING_READ_SECRET: secret, DB: monitoringDb({ fail: true }) });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "monitoring_query_failed" });
+});
+
 
 function jobQueueDb(captured) {
   return {

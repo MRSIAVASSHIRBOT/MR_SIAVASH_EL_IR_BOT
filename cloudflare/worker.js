@@ -655,6 +655,82 @@ export default {
       );
     }
 
+    if (url.pathname === "/admin/metrics") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const monitoringSecret = typeof env.MONITORING_READ_SECRET === "string"
+        ? env.MONITORING_READ_SECRET
+        : "";
+      if (monitoringSecret.length < 32 || monitoringSecret.length > 128) {
+        return json({ error: "monitoring_not_configured" }, 503);
+      }
+      const authorization = request.headers.get("Authorization") || "";
+      if (!constantTimeEqual(authorization, `Bearer ${monitoringSecret}`)) {
+        return json({ error: "unauthorized" }, 401);
+      }
+      if (!env.DB || typeof env.DB.prepare !== "function") {
+        return json({ error: "service_not_configured" }, 503);
+      }
+      try {
+        const [jobs, updates, attempts] = await Promise.all([
+          env.DB.prepare(
+            "SELECT state, COUNT(*) AS count FROM telegram_jobs GROUP BY state",
+          ).all(),
+          env.DB.prepare(
+            "SELECT state, COUNT(*) AS count FROM telegram_processed_updates GROUP BY state",
+          ).all(),
+          env.DB.prepare(
+            "SELECT outcome, COUNT(*) AS count, AVG(CASE WHEN completed_at IS NOT NULL AND completed_at >= started_at THEN completed_at - started_at ELSE NULL END) AS avg_duration_seconds FROM telegram_delivery_attempts WHERE started_at >= unixepoch() - 86400 GROUP BY outcome",
+          ).all(),
+        ]);
+
+        const stateCounts = (rows, allowedStates) => {
+          const counts = Object.fromEntries(allowedStates.map((state) => [state, 0]));
+          for (const row of Array.isArray(rows?.results) ? rows.results : []) {
+            if (!Object.prototype.hasOwnProperty.call(counts, row.state)) continue;
+            const count = Number(row.count);
+            counts[row.state] = Number.isSafeInteger(count) && count >= 0 ? count : 0;
+          }
+          return counts;
+        };
+        const attemptCounts = Object.fromEntries(
+          ["started", "delivered", "rejected", "ambiguous"].map((outcome) => [outcome, {
+            count: 0,
+            average_duration_seconds: null,
+          }]),
+        );
+        for (const row of Array.isArray(attempts?.results) ? attempts.results : []) {
+          if (!Object.prototype.hasOwnProperty.call(attemptCounts, row.outcome)) continue;
+          const count = Number(row.count);
+          const average = row.avg_duration_seconds === null || row.avg_duration_seconds === undefined
+            ? null
+            : Number(row.avg_duration_seconds);
+          attemptCounts[row.outcome] = {
+            count: Number.isSafeInteger(count) && count >= 0 ? count : 0,
+            average_duration_seconds: Number.isFinite(average) && average >= 0
+              ? Math.round(average * 1000) / 1000
+              : null,
+          };
+        }
+
+        return json({
+          status: "ok",
+          service: "mr-siavash-el-ir-bot-edge",
+          generated_at: Math.floor(Date.now() / 1000),
+          window_seconds: 86400,
+          queues: {
+            jobs_by_state: stateCounts(jobs, [
+              "pending", "leased", "sending", "delivery_unknown", "done", "failed", "expired",
+            ]),
+            updates_by_state: stateCounts(updates, [
+              "processing", "retry", "sending", "delivery_unknown", "done", "failed", "expired",
+            ]),
+          },
+          delivery_attempts_24h: { by_outcome: attemptCounts },
+        });
+      } catch {
+        return json({ error: "monitoring_query_failed" }, 503);
+      }
+    }
 
     if (url.pathname === "/admin/delivery-unknown" || url.pathname === "/admin/delivery-unknown/resolve") {
       const listRequest = url.pathname === "/admin/delivery-unknown" && request.method === "GET";
