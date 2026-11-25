@@ -29,3 +29,27 @@ This document defines a conservative boundary for the Bridge and its legacy comp
 Record the reviewer, scope, test environment, data categories, approvals, results, and any remaining risks. Do not paste secrets or sensitive data into reports.
 
 These controls do not certify the repository or any deployment as safe; review and testing are still required.
+
+
+## Targeted source review — 2026-11-25
+
+This is a read-only review of the current `main` source at `a7c810d2ab653147a07ebccfafdffa45b781190d`. It is evidence for the next privacy review, not a security certification or authorization to deploy.
+
+### Observed source behavior
+
+- `bot_server.py` is an inert compatibility entrypoint: it prints that the legacy server is disabled and exits with status 2. The historical implementation is not restored or executed by this entrypoint.
+- `bot.py` accepts only text messages in private chats. With a non-empty `ALLOWED_USER_IDS` allowlist it ignores other user IDs. Its current command surface is a small setup/status/help flow; it does not download or process images, video or files. If the allowlist is empty, it stays in onboarding mode and does not expose the full command set.
+- `bridge.py` rejects jobs unless both the Telegram user ID and chat ID match the configured owner ID. Hub access tokens are stored through the operating-system credential store; the implementation refuses a plaintext credential-store fallback. Bridge metrics expose bounded aggregate counters and do not include owner IDs, chat IDs, job IDs, payloads or credential data.
+- `cloudflare/worker.js` requires a configured owner ID and private chat before handling an update. Telegram media-bearing messages receive a non-processing response; the media object/file ID is not downloaded or forwarded to EL_AI/Hub. The bridge environment requires a 32-byte queue-encryption key (encoded as the defined 43-character base64url form) and a bridge shared secret of at least 32 characters.
+- These source checks agree with the existing rule that the retired legacy server must remain inert and that the supported Bridge is owner-scoped.
+
+### What this review does not establish
+
+- It does not verify live Cloudflare Worker secret-binding types, current production values, D1 records/migration state, webhook registration, routes, or actual network egress.
+- It does not establish that a real test bot, non-production D1 and isolated Hub were used for a full operational acceptance run.
+- It does not close the authorization/consent review or release gates in Issues #1 and #18.
+- It does not authorize sensitive collection, biometric identification, covert tracking, profiling, live Telegram traffic, webhook registration, production deployment, or secret changes.
+
+### Remaining review evidence
+
+Before release, independently inspect the complete current source and data-flow destinations, confirm owner-only authorization and minimum Hub scopes, verify the configured secrets without revealing their values, review retention/deletion and audit behavior, and run synthetic end-to-end acceptance using an isolated test bot, non-production D1 and test Hub. Record the reviewer, exact source SHA, environment, tests, and remaining risks. Until that evidence and a separate release authorization exist, Issues #1 and #18 remain open.
