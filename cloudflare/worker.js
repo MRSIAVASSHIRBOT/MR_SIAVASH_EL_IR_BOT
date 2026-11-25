@@ -244,11 +244,19 @@ async function sendMessage(env, chatId, text, delivery = null) {
   }
   const attemptId = await recordDeliveryAttempt(env, context);
   try {
-    const result = await telegramCall(env, "sendMessage", {
+    const telegramPayload = {
       chat_id: chatId,
       text: String(text).slice(0, 4000),
       disable_web_page_preview: true,
-    });
+    };
+    if (
+      typeof context.businessConnectionId === "string"
+      && context.businessConnectionId.length > 0
+      && context.businessConnectionId.length <= 256
+    ) {
+      telegramPayload.business_connection_id = context.businessConnectionId;
+    }
+    const result = await telegramCall(env, "sendMessage", telegramPayload);
     if (
       !result
       || typeof result !== "object"
@@ -272,7 +280,7 @@ async function registerWebhook(env) {
   const registered = await telegramCall(env, "setWebhook", {
     url: webhookUrl,
     secret_token: env.TELEGRAM_WEBHOOK_SECRET,
-    allowed_updates: ["message"],
+    allowed_updates: ["message", "business_connection", "business_message"],
     drop_pending_updates: false,
   });
   if (registered !== true) throw new Error("Telegram did not confirm webhook registration");
@@ -512,6 +520,109 @@ async function handleTelegramMessage(env, update, leaseToken) {
   }
   await sendMessage(env, chatId, "این فرمان در Bridge فعال نیست. برای راهنما /help را بفرست.", { updateId: update.update_id, leaseToken, channel: "webhook" });
 }
+
+function businessAllowedChatIds(env) {
+  const raw = String(env.BUSINESS_ALLOWED_CHAT_IDS || "").trim();
+  if (!raw) return new Set();
+  const entries = raw.split(",").map((item) => item.trim()).filter(Boolean);
+  if (entries.length > 100 || entries.some((item) => !/^\d{1,16}$/.test(item) || !Number.isSafeInteger(Number(item)) || Number(item) <= 0)) {
+    return new Set();
+  }
+  return new Set(entries.map(Number));
+}
+
+async function recordBusinessConnection(env, update) {
+  const connection = update?.business_connection;
+  const ownerId = Number(connection?.user?.id);
+  const connectionId = typeof connection?.id === "string" ? connection.id : "";
+  if (
+    !connection
+    || !connectionId
+    || connectionId.length > 256
+    || ownerId !== Number(env.ALLOWED_TELEGRAM_USER_ID)
+    || !Number.isSafeInteger(ownerId)
+  ) return false;
+
+  const connectionHash = await sha256Hex(connectionId);
+  const isEnabled = connection.is_enabled === true ? 1 : 0;
+  const canReadMessages = connection.rights?.can_read_messages === true ? 1 : 0;
+  const canReply = connection.rights?.can_reply === true ? 1 : 0;
+  await env.DB.prepare(
+    "INSERT INTO telegram_business_connections (connection_id_hash, owner_user_id, is_enabled, can_read_messages, can_reply, updated_at) VALUES (?, ?, ?, ?, ?, unixepoch()) ON CONFLICT(connection_id_hash) DO UPDATE SET owner_user_id=excluded.owner_user_id, is_enabled=excluded.is_enabled, can_read_messages=excluded.can_read_messages, can_reply=excluded.can_reply, updated_at=unixepoch()",
+  ).bind(connectionHash, ownerId, isEnabled, canReadMessages, canReply).run();
+  return true;
+}
+
+async function handleTelegramBusinessMessage(env, update, leaseToken) {
+  const message = update?.business_message;
+  if (!message || typeof message !== "object") return;
+  const ownerId = Number(env.ALLOWED_TELEGRAM_USER_ID);
+  const chatId = Number(message.chat?.id);
+  const senderId = Number(message.from?.id);
+  const connectionId = typeof message.business_connection_id === "string"
+    ? message.business_connection_id
+    : "";
+  if (
+    message.chat?.type !== "private"
+    || !Number.isSafeInteger(chatId)
+    || chatId <= 0
+    || !Number.isSafeInteger(senderId)
+    || senderId <= 0
+    || chatId !== senderId
+    || senderId === ownerId
+    || message.from?.is_bot === true
+    || !connectionId
+    || connectionId.length > 256
+    || !businessAllowedChatIds(env).has(chatId)
+  ) return;
+
+  const connectionHash = await sha256Hex(connectionId);
+  const connection = await env.DB.prepare(
+    "SELECT is_enabled, can_read_messages, can_reply FROM telegram_business_connections WHERE connection_id_hash=? AND owner_user_id=?",
+  ).bind(connectionHash, ownerId).first();
+  if (
+    Number(connection?.is_enabled) !== 1
+    || Number(connection?.can_read_messages) !== 1
+    || Number(connection?.can_reply) !== 1
+  ) return;
+
+  // Business automation is text-only and command-scoped in this phase.
+  // Media, free-form conversation and unrecognized commands are not processed.
+  if (hasTelegramMedia(message) || typeof message.text !== "string") return;
+  const { command } = parseTelegramCommand(message.text.trim());
+  let reply = "";
+  if (command === "/start") {
+    reply = "اتصال Business فعال است. برای مشاهدهٔ امکانات مجاز /help را بفرست.";
+  } else if (command === "/help") {
+    reply = "فرمان‌های فعلی: /start، /help و /status. پردازش هوشمند پیام‌های مخاطبان هنوز فعال نشده است.";
+  } else if (command === "/status") {
+    reply = "اتصال Business فعال و مجاز است.";
+  } else {
+    return;
+  }
+
+  await sendMessage(env, chatId, reply, {
+    updateId: update.update_id,
+    leaseToken,
+    channel: "webhook",
+    businessConnectionId: connectionId,
+  });
+}
+
+async function handleTelegramUpdate(env, update, leaseToken) {
+  if (update?.business_connection) {
+    await recordBusinessConnection(env, update);
+    return;
+  }
+  if (update?.business_message) {
+    await handleTelegramBusinessMessage(env, update, leaseToken);
+    return;
+  }
+  if (update?.message) {
+    await handleTelegramMessage(env, update, leaseToken);
+  }
+}
+
 async function bridgeSignatureValid(request, bodyBytes, env) {
   const timestamp = request.headers.get("X-Bridge-Timestamp") || "";
   const nonce = request.headers.get("X-Bridge-Nonce") || "";
@@ -654,6 +765,7 @@ export default {
               "SELECT attempt_id, update_id, job_id, channel, outcome, http_status, telegram_error_code, retry_after, error_kind, started_at, completed_at FROM telegram_delivery_attempts LIMIT 0",
               "SELECT nonce_hash, expires_at FROM bridge_nonces LIMIT 0",
               "SELECT review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at FROM telegram_delivery_reviews LIMIT 0",
+              "SELECT connection_id_hash, owner_user_id, is_enabled, can_read_messages, can_reply, updated_at FROM telegram_business_connections LIMIT 0",
             ];
             for (const query of schemaProbes) {
               await env.DB.prepare(query).first();
@@ -912,7 +1024,7 @@ export default {
         if (claimState === "expired") return json({ ok: true, expired: true });
         if (claimState === "busy") return json({ error: "update_in_progress" }, 503);
         const leaseToken = claim.leaseToken;
-        await handleTelegramMessage(env, update, leaseToken);
+        await handleTelegramUpdate(env, update, leaseToken);
         if (!(await completeUpdate(env, update.update_id, leaseToken))) {
           return json({ error: "update_lease_lost" }, 503);
         }

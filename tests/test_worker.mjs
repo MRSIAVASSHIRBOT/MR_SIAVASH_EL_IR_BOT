@@ -47,6 +47,65 @@ function updateOnlyDb({ missingSchemaTable = null } = {}) {
   };
 }
 
+
+function businessTestDb(seedConnection = null) {
+  const state = { connection: seedConnection, updateStates: new Map(), queries: [] };
+  return {
+    state,
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) {
+          values = args;
+          return this;
+        },
+        async first() {
+          state.queries.push(sql);
+          if (sql.includes("INSERT INTO telegram_processed_updates")) {
+            state.updateStates.set(Number(values[0]), "processing");
+            return { update_id: Number(values[0]) };
+          }
+          if (sql.includes("SELECT state FROM telegram_processed_updates")) {
+            return { state: state.updateStates.get(Number(values[0])) || null };
+          }
+          if (sql.includes("FROM telegram_business_connections")) {
+            const connection = state.connection;
+            if (
+              connection
+              && connection.connectionIdHash === values[0]
+              && connection.ownerUserId === Number(values[1])
+            ) {
+              return {
+                is_enabled: connection.isEnabled,
+                can_read_messages: connection.canReadMessages,
+                can_reply: connection.canReply,
+              };
+            }
+          }
+          return null;
+        },
+        async run() {
+          state.queries.push(sql);
+          if (sql.includes("INSERT INTO telegram_business_connections")) {
+            state.connection = {
+              connectionIdHash: values[0],
+              ownerUserId: Number(values[1]),
+              isEnabled: Number(values[2]),
+              canReadMessages: Number(values[3]),
+              canReply: Number(values[4]),
+            };
+          } else if (sql.includes("SET state='sending'")) {
+            state.updateStates.set(Number(values[0]), "sending");
+          } else if (sql.includes("SET state='done'")) {
+            state.updateStates.set(Number(values[0]), "done");
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+    },
+  };
+}
+
 function telegramOnlyEnv(DB = updateOnlyDb()) {
   return {
     TELEGRAM_BOT_TOKEN: "test-token",
@@ -142,6 +201,7 @@ test("cloud webhook registration is owner-secret protected and pins the approved
     assert.equal(calls[0].url.endsWith("/setWebhook"), true);
     assert.equal(calls[0].payload.secret_token, bridgeEnv.TELEGRAM_WEBHOOK_SECRET);
     assert.equal(calls[0].payload.drop_pending_updates, false);
+    assert.deepEqual(calls[0].payload.allowed_updates, ["message", "business_connection", "business_message"]);
     assert.equal(calls[1].url.endsWith("/getWebhookInfo"), true);
   } finally {
     globalThis.fetch = previousFetch;
@@ -317,6 +377,142 @@ test("/pairinfo formats the Telegram identity details as separate lines", async 
 });
 
 
+
+test("Business connection updates are owner-scoped and Business messages reply through the validated connection", async () => {
+  const previousFetch = globalThis.fetch;
+  const DB = businessTestDb();
+  const sent = [];
+  globalThis.fetch = async (url, options) => {
+    sent.push({ url: String(url), payload: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 100 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const env = {
+      ...telegramOnlyEnv(DB),
+      BUSINESS_ALLOWED_CHAT_IDS: "222222222",
+    };
+    const connected = await worker.fetch(new Request("https://worker.example/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+      },
+      body: JSON.stringify({
+        update_id: 8001,
+        business_connection: {
+          id: "business-connection-secret",
+          user: { id: 123456789 },
+          is_enabled: true,
+          rights: { can_read_messages: true, can_reply: true },
+        },
+      }),
+    }), env);
+    assert.equal(connected.status, 200);
+    assert.equal(DB.state.connection.ownerUserId, 123456789);
+    assert.equal(DB.state.connection.isEnabled, 1);
+    assert.equal(DB.state.connection.canReadMessages, 1);
+    assert.equal(DB.state.connection.canReply, 1);
+    assert.notEqual(DB.state.connection.connectionIdHash, "business-connection-secret");
+
+    const message = await worker.fetch(new Request("https://worker.example/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+      },
+      body: JSON.stringify({
+        update_id: 8002,
+        business_message: {
+          business_connection_id: "business-connection-secret",
+          from: { id: 222222222, is_bot: false },
+          chat: { id: 222222222, type: "private" },
+          text: "/start",
+        },
+      }),
+    }), env);
+
+    assert.equal(message.status, 200);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].payload.chat_id, 222222222);
+    assert.equal(sent[0].payload.business_connection_id, "business-connection-secret");
+    assert.match(sent[0].payload.text, /اتصال Business فعال است/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("Business messages are ignored unless the recipient chat is allowlisted and reply rights are active", async () => {
+  const previousFetch = globalThis.fetch;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("any-connection"),
+  );
+  const connectionIdHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const DB = businessTestDb({
+    connectionIdHash,
+    ownerUserId: 123456789,
+    isEnabled: 1,
+    canReadMessages: 1,
+    canReply: 0,
+  });
+  let sendAttempts = 0;
+  globalThis.fetch = async () => {
+    sendAttempts += 1;
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), { status: 200 });
+  };
+  try {
+    const response = await worker.fetch(new Request("https://worker.example/telegram/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+      },
+      body: JSON.stringify({
+        update_id: 8003,
+        business_message: {
+          business_connection_id: "any-connection",
+          from: { id: 222222222, is_bot: false },
+          chat: { id: 222222222, type: "private" },
+          text: "/help",
+        },
+      }),
+    }), {
+      ...telegramOnlyEnv(DB),
+      BUSINESS_ALLOWED_CHAT_IDS: "222222222",
+    });
+    assert.equal(response.status, 200);
+    assert.equal(sendAttempts, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("Business connection updates from another account cannot activate this owner's Business route", async () => {
+  const DB = businessTestDb();
+  const response = await worker.fetch(new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: 8004,
+      business_connection: {
+        id: "other-users-connection",
+        user: { id: 999999999 },
+        is_enabled: true,
+        rights: { can_read_messages: true, can_reply: true },
+      },
+    }),
+  }), telegramOnlyEnv(DB));
+  assert.equal(response.status, 200);
+  assert.equal(DB.state.connection, null);
+});
+
+
 test("/ready checks Telegram edge readiness without requiring the optional Bridge", async () => {
   const live = await worker.fetch(new Request("https://worker.example/health"), {});
   assert.equal(live.status, 200);
@@ -333,14 +529,14 @@ test("/ready checks Telegram edge readiness without requiring the optional Bridg
     status: "ready",
     service: "mr-siavash-el-ir-bot-edge",
   });
-  assert.equal(readyEnv.DB.queries.filter((query) => query.includes("LIMIT 0")).length, 6);
+  assert.equal(readyEnv.DB.queries.filter((query) => query.includes("LIMIT 0")).length, 7);
 });
 
 
 test("/ready rejects an incomplete D1 schema without exposing the failed probe", async () => {
   const response = await worker.fetch(
     new Request("https://worker.example/ready"),
-    telegramOnlyEnv(updateOnlyDb({ missingSchemaTable: "telegram_delivery_reviews" })),
+    telegramOnlyEnv(updateOnlyDb({ missingSchemaTable: "telegram_business_connections" })),
   );
   assert.equal(response.status, 503);
   const body = await response.json();

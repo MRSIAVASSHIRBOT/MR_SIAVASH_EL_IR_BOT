@@ -1,10 +1,15 @@
+import json
 import os
 import unittest
+from http.server import ThreadingHTTPServer
+from threading import Thread
 from unittest.mock import patch
+from urllib.request import urlopen
 
 from bot import (
     BotConfigurationError,
     Config,
+    HealthHandler,
     NoRedirectHandler,
     TelegramAPI,
     TelegramAPIError,
@@ -87,6 +92,21 @@ class TelegramTransportTests(unittest.TestCase):
             api = TelegramAPI("placeholder-token")
             with self.assertRaisesRegex(TelegramAPIError, "size limit"):
                 api.call("getMe")
+
+
+    def test_loopback_health_handler_returns_only_minimal_status(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/health", timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read().decode("utf-8")), {"status": "ok"})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
 
 
 if __name__ == "__main__":

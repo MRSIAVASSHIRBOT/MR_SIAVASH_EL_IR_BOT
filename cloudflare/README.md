@@ -78,6 +78,7 @@ processing / retry ──safe retry──► processing
 2. `cloudflare/migrations/0003_delivery_retry_policy.sql` stateهای `failed` و `expired`، شمارندهٔ attempts، TTL، `available_at`، `last_error` و جدول attempt audit را اضافه می‌کند.
 3. `cloudflare/migrations/0004_webhook_update_lease_fencing.sql` ستون nullable `lease_token_hash` را اضافه می‌کند تا فقط مالک فعلی lease بتواند وضعیت webhook update را تغییر دهد. رکوردهای موجود با مقدار NULL حفظ می‌شوند و هر claim جدید hash توکن خودش را ثبت می‌کند. این تغییر افزایشی است؛ rollback کد Worker قدیمی می‌تواند ستون اضافی را نادیده بگیرد.
 4. `cloudflare/migrations/0005_delivery_unknown_operator_review.sql` جدول append-only برای ثبت تصمیم دستی دربارهٔ `delivery_unknown` ایجاد می‌کند. هر منبع (job یا webhook update) فقط یک تصمیم نهایی دارد؛ migration هیچ رکورد صف یا ciphertext را تغییر نمی‌دهد.
+5. `cloudflare/migrations/0006_business_connections.sql` یک registry حداقلی برای اتصال Business ایجاد می‌کند. شناسهٔ اتصال به‌صورت SHA-256 hash ذخیره می‌شود؛ فقط شناسهٔ مالک و سه وضعیت مجوز/فعال‌بودن ذخیره می‌شوند.
 
 Migration شمارهٔ ۰۰۰۳ رکوردهای قبلی، ciphertextها و stateهای قرنطینه را حفظ می‌کند. بعد از اجرای هر migration، تعداد رکوردها و stateها را بررسی کن. تا زمانی که داده‌های `delivery_unknown` تعیین تکلیف نشده‌اند، constraint قدیمی را برنگردان.
 
@@ -152,11 +153,24 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 
 راهنمای کامل: [Delivery quarantine review](../docs/operations/delivery-quarantine-review.md).
 
+## Telegram Business Bot (مرحلهٔ محدود و آزمایشی)
+
+Worker اکنون updateهای `business_connection` و `business_message` را نیز دریافت می‌کند. دریافت پیام Business به‌تنهایی برای فعال‌شدن پردازش کافی نیست:
+
+- اتصال فقط وقتی ثبت می‌شود که `business_connection.user.id` با `ALLOWED_TELEGRAM_USER_ID` برابر باشد.
+- رکورد D1 فقط hash شناسهٔ اتصال، شناسهٔ مالک و وضعیت‌های `is_enabled`، `can_read_messages` و `can_reply` را نگه می‌دارد؛ شناسهٔ خام اتصال یا متن گفتگو ذخیره نمی‌شود.
+- پردازش پیام Business فقط برای گفتگوی خصوصی و شناسه‌هایی که صریحاً در متغیر عادی Worker با نام `BUSINESS_ALLOWED_CHAT_IDS` به‌صورت فهرست جداشده با کاما تعیین شده‌اند فعال می‌شود. مقدار خالی یعنی هیچ گفتگوی Business پردازش نمی‌شود.
+- فقط پیام متنی و فرمان‌های محدود `/start`، `/help` و `/status` پاسخ دریافت می‌کنند. پیام رسانه‌ای، متن آزاد، فرمان ناشناخته و پیام ربات‌ها پردازش نمی‌شوند.
+- پاسخ از طریق Bot API و با `business_connection_id` همان اتصال ارسال می‌شود. هیچ حساب کاربری یا نشست MTProto در این مسیر استفاده نمی‌شود.
+- ارسال پیام هوشمند، انتقال متن گفتگو به EL_AI/Hub، و مدیریت سایر گفتگوها هنوز پیاده‌سازی یا فعال نشده‌اند.
+
+این پیاده‌سازی روی شاخهٔ توسعه است و هنوز روی Worker یا D1 زنده deploy/migrate نشده است. پیش از فعال‌سازی باید allowlist را با شناسهٔ دقیق و رضایت‌مندانهٔ گفتگوهای آزمایشی تنظیم کرد و migration شمارهٔ ۰۰۰۶ را فقط در D1 توسعه اجرا کرد.
+
 ## Health، Monitoring و Logging
 
 - `GET /health` liveness است و عمداً هیچ جزئیات پیکربندی یا Secret برنمی‌گرداند.
 - `GET /admin/metrics` فقط با `Authorization: Bearer MONITORING_READ_SECRET` کار می‌کند و شمارش state صف‌ها و outcome/میانگین زمان تلاش‌های ۲۴ ساعت اخیر را برمی‌گرداند؛ این endpoint read-only است و هیچ شناسهٔ کاربر/چت/Job، متن، payload، یا جزئیات خطا را خروجی نمی‌دهد. Secret آن مستقل از `DELIVERY_REVIEW_SECRET` است.
-- `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و `SELECT 1` را بررسی می‌کند؛ سپس با شش query ثابت `LIMIT 0` وجود جدول‌ها و ستون‌های موردنیاز session، queue، delivery attempts، nonce و delivery review را بدون خواندن هیچ ردیفی اعتبارسنجی می‌کند. نبود migration یا schema ناقص فقط پاسخ عمومی `not_ready` می‌دهد و نام جدول/ستون افشا نمی‌شود. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
+- `GET /ready` readiness است: URL معتبر webhook، token، webhook secret، owner ID، D1 binding و `SELECT 1` را بررسی می‌کند؛ سپس با هفت query ثابت `LIMIT 0` وجود جدول‌ها و ستون‌های موردنیاز session، queue، delivery attempts، nonce، delivery review و Business connection را بدون خواندن هیچ ردیفی اعتبارسنجی می‌کند. نبود migration یا schema ناقص فقط پاسخ عمومی `not_ready` می‌دهد و نام جدول/ستون افشا نمی‌شود. Secretهای اختیاری Bridge شرط readiness لبه نیستند.
 - Worker structured log eventهایی مانند `telegram_update_failed` و `bridge_request_failed` را می‌نویسد؛ متن پیام، pairing code، token، payload و Telegram `update_id` در log قرار نمی‌گیرند. `update_id` فقط در D1 برای deduplication و recovery باقی می‌ماند.
 - D1 جدول `telegram_delivery_attempts` مرجع audit ارسال است. state فعلی صف از `telegram_processed_updates` و `telegram_jobs` قابل مشاهده است.
 - Wrangler sample، Workers Observability را برای logs/traces فعال می‌کند. در داشبورد Cloudflare نرخ 4xx/5xx، CPU، invocation، D1 errors و Cron failures را پایش کن.

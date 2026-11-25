@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -189,10 +191,38 @@ def make_reply(text: str, user_id: int, allowed_user_ids: frozenset[int]) -> str
     return "پیامت دریافت شد ✨ اتصال قابلیت‌های هوش مصنوعی در مرحلهٔ بعد اضافه می‌شود."
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    """Loopback-only Docker liveness endpoint; it exposes no runtime details."""
+
+    def do_GET(self) -> None:
+        if self.path != "/health":
+            self.send_error(404)
+            return
+        body = b'{"status":"ok"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
 class TelegramBot:
     def __init__(self, config: Config, api: TelegramAPI | None = None) -> None:
         self.config = config
         self.api = api or TelegramAPI(config.token)
+        self._health_server: ThreadingHTTPServer | None = None
+
+    def start_health_server(self) -> None:
+        if self._health_server is not None:
+            return
+        server = ThreadingHTTPServer(("127.0.0.1", 8080), HealthHandler)
+        server.daemon_threads = True
+        self._health_server = server
+        threading.Thread(target=server.serve_forever, name="bot-health", daemon=True).start()
 
     def handle_update(self, update: dict[str, Any]) -> None:
         message = update.get("message")
@@ -220,6 +250,7 @@ class TelegramBot:
                 "Confirm the migration before switching update modes."
             )
         self.api.set_commands()
+        self.start_health_server()
         LOGGER.info("Bot initialized as @%s. Polling is active.", me.get("username", "unknown"))
         if not self.config.allowed_user_ids:
             LOGGER.warning("Owner allowlist is empty: onboarding mode is active; only setup commands are available.")

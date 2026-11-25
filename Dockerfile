@@ -24,4 +24,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD python -c "import socket,sys; s=socket.socket(); s.settimeout(3); \
     sys.exit(0 if s.connect_ex(('127.0.0.1',8080))==0 else 1)"
 
-CMD ["python", "MR_SIAVASH_EL_IR_BOT.py"]
+CMD ["python", "bot.py"]
