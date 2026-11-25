@@ -53,3 +53,12 @@ This is a read-only review of the current `main` source at `a7c810d2ab653147a07e
 ### Remaining review evidence
 
 Before release, independently inspect the complete current source and data-flow destinations, confirm owner-only authorization and minimum Hub scopes, verify the configured secrets without revealing their values, review retention/deletion and audit behavior, and run synthetic end-to-end acceptance using an isolated test bot, non-production D1 and test Hub. Record the reviewer, exact source SHA, environment, tests, and remaining risks. Until that evidence and a separate release authorization exist, Issues #1 and #18 remain open.
+
+
+## Bridge Job correlation and authority boundary — 2026-11-25
+
+The Cloudflare Worker assigns each queued Bridge job a canonical UUIDv4 and returns it as `job_id` with the leased job. The local Bridge validates that ID as a canonical RFC 4122 UUID before processing and propagates it to Hub requests as `X-Correlation-ID`. The same correlation ID is retained across a single 401 refresh/retry sequence; each outbound HTTP attempt keeps its own request ID.
+
+Correlation metadata is diagnostic only. It does not establish the Telegram owner, authorize a Hub scope, grant a capability, alter policy decisions, or act as an idempotency key. Hub pairing and the authenticated `X-Telegram-User-Id` remain authoritative for identity; the Worker-issued lease token still governs Bridge job completion. The Bridge ignores caller-supplied overrides of reserved Authorization, owner, request-ID and correlation-ID headers.
+
+Malformed or non-canonical job IDs are rejected before any Hub request. Synthetic tests cover propagation, validation, refresh continuity, and reserved-header protection. This source-level contract does not prove live Worker/Hub connectivity or deployed behavior.
