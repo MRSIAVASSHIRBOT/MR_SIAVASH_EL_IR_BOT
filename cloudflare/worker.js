@@ -718,10 +718,10 @@ export default {
           generated_at: Math.floor(Date.now() / 1000),
           window_seconds: 86400,
           queues: {
-            jobs_by_state: stateCounts(jobs?.results, [
+            jobs_by_state: stateCounts(jobs, [
               "pending", "leased", "sending", "delivery_unknown", "done", "failed", "expired",
             ]),
-            updates_by_state: stateCounts(updates?.results, [
+            updates_by_state: stateCounts(updates, [
               "processing", "retry", "sending", "delivery_unknown", "done", "failed", "expired",
             ]),
           },
