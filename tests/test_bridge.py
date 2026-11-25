@@ -276,7 +276,7 @@ class TaskSubmissionTests(unittest.TestCase):
     def _bridge(self, scopes):
         bridge = LocalBridge.__new__(LocalBridge)
         bridge.config = type("Config", (), {"telegram_owner_id": 123456789})()
-        bridge._session = lambda: {"access_token": "access-secret", "scopes": scopes}
+        bridge._session = lambda correlation_id=None: {"access_token": "access-secret", "scopes": scopes}
         return bridge
 
     def _job(self, **overrides):
@@ -299,9 +299,9 @@ class TaskSubmissionTests(unittest.TestCase):
         calls = []
 
         def hub_request(
-            path, method="GET", payload=None, access_token=None, extra_headers=None, request_id=None
+            path, method="GET", payload=None, access_token=None, extra_headers=None, request_id=None, correlation_id=None
         ):
-            calls.append((path, method, payload, access_token, extra_headers))
+            calls.append((path, method, payload, access_token, extra_headers, {"correlation_id": correlation_id}))
             return {
                 "task_id": "c9d78b6a-18c8-4e76-a8b1-49f09a9ec1e2",
                 "status": "waiting_approval",
@@ -347,7 +347,7 @@ class TaskResultTests(unittest.TestCase):
     def _bridge(self, scopes):
         bridge = LocalBridge.__new__(LocalBridge)
         bridge.config = type("Config", (), {"telegram_owner_id": 123456789})()
-        bridge._session = lambda: {"access_token": "access-secret", "scopes": scopes}
+        bridge._session = lambda correlation_id=None: {"access_token": "access-secret", "scopes": scopes}
         return bridge
 
     def _job(self, task_id):
@@ -364,7 +364,7 @@ class TaskResultTests(unittest.TestCase):
         calls = []
 
         def hub_request(
-            path, method="GET", payload=None, access_token=None, extra_headers=None, request_id=None
+            path, method="GET", payload=None, access_token=None, extra_headers=None, request_id=None, correlation_id=None
         ):
             calls.append((path, method, access_token))
             return {"result": {"message": "completed"}, "error_code": None, "attempt_count": 1}
@@ -506,7 +506,7 @@ class HubUnauthorizedRecoveryTests(unittest.TestCase):
 
         def hub_request(
             path, method="GET", payload=None, access_token=None,
-            extra_headers=None, request_id=None,
+            extra_headers=None, request_id=None, correlation_id=None,
         ):
             calls.append((path, method, access_token, request_id, extra_headers))
             if path == "/integrations/telegram/refresh":
