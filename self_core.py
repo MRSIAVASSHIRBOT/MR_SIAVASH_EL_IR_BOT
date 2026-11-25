@@ -4,6 +4,7 @@ import ast
 import asyncio
 import hashlib
 import logging
+import math
 import os
 import random
 import re
@@ -32,6 +33,12 @@ class SessionCredentialStore:
     """Store Telethon user sessions in the trusted OS credential manager only."""
 
     SERVICE_NAME = "MR_SIAVASH_EL_IR_BOT"
+    TRUSTED_OS_BACKENDS = frozenset({
+        "keyring.backends.macOS.Keyring",
+        "keyring.backends.SecretService.Keyring",
+        "keyring.backends.kwallet.DBusKeyring",
+        "keyring.backends.Windows.WinVaultKeyring",
+    })
 
     def __init__(self, api_id, keyring_api=None):
         self.account = f"telethon-user-session:{int(api_id or 0)}"
@@ -47,8 +54,22 @@ class SessionCredentialStore:
                 raise RuntimeError("The keyring package is required for secure Telegram session storage.") from exc
         try:
             backend = api.get_keyring()
-            if float(getattr(backend, "priority", 0)) <= 0:
-                raise RuntimeError("No trusted OS credential store is available; refusing plaintext session storage.")
+            backend_type = (
+                f"{type(backend).__module__}.{type(backend).__qualname__}"
+            )
+            try:
+                priority = float(getattr(backend, "priority", 0))
+            except (TypeError, ValueError):
+                priority = 0.0
+            if (
+                backend_type not in self.TRUSTED_OS_BACKENDS
+                or not math.isfinite(priority)
+                or priority < 1.0
+            ):
+                raise RuntimeError(
+                    "No trusted OS credential store is available; "
+                    "refusing untrusted or plaintext keyring backends."
+                )
         except RuntimeError:
             raise
         except Exception as exc:
