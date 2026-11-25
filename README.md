@@ -57,6 +57,9 @@ python -m unittest discover -s tests -v
 - در این فاز فقط پیام‌های متنی `/start`، `/help` و `/status` در گفتگوهای allowlist‌شده پاسخ می‌گیرند. متن آزاد، رسانه و ارسال به EL_AI/Hub از مسیر Business هنوز فعال نیست.
 - شناسهٔ اتصال Business در D1 به‌صورت hash ذخیره می‌شود. Migration `0006_business_connections.sql` باید فقط در D1 توسعه، پس از بررسی و با برنامهٔ بازگشت اجرا شود.
 
+
+بررسی اولیهٔ حریم خصوصی و مرزهای مجوزدهی در [docs/PRIVACY_REVIEW_GATES.md](docs/PRIVACY_REVIEW_GATES.md) ثبت شده است. این سند هیچ قابلیتی را حذف یا غیرفعال نمی‌کند؛ Issue شمارهٔ ۱ تا تکمیل بازبینی و پذیرش باقی می‌ماند.
+
 ## تنظیمات اتصال EL_AI
 
 مصرف‌کنندهٔ اصلی Bridge در مخزن `MR_SIAVASH_EL_AI` قرار دارد. در محیط EL_AI، این مقادیر اصلی هستند:
