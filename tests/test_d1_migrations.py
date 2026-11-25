@@ -92,6 +92,7 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.apply_migration("0003_delivery_retry_policy.sql")
         self.apply_migration("0004_webhook_update_lease_fencing.sql")
         self.apply_migration("0005_delivery_unknown_operator_review.sql")
+        self.apply_migration("0006_business_connections.sql")
 
         session = self.db.execute("SELECT * FROM telegram_sessions WHERE client_id='client'").fetchone()
         self.assertIsNotNone(session)
@@ -143,6 +144,7 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.apply_migration("0003_delivery_retry_policy.sql")
         self.apply_migration("0004_webhook_update_lease_fencing.sql")
         self.apply_migration("0005_delivery_unknown_operator_review.sql")
+        self.apply_migration("0006_business_connections.sql")
         insert = ("attempt-x", 1, None, "webhook", "started", 1)
         self.db.execute(
             "INSERT INTO telegram_delivery_attempts (attempt_id, update_id, job_id, channel, outcome, started_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -169,6 +171,7 @@ class DeliveryMigrationTests(unittest.TestCase):
             "0003_delivery_retry_policy.sql",
             "0004_webhook_update_lease_fencing.sql",
             "0005_delivery_unknown_operator_review.sql",
+            "0006_business_connections.sql",
         ):
             self.apply_migration(migration)
 
@@ -207,6 +210,44 @@ class DeliveryMigrationTests(unittest.TestCase):
                 "INSERT INTO telegram_delivery_reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
                 ("review-4", "update", "102", "confirmed_delivered", "free_text", "fingerprint-only", 103),
             )
+
+
+    def test_business_connection_registry_stores_only_hashed_connection_ids(self) -> None:
+        for migration in (
+            "0002_delivery_unknown.sql",
+            "0003_delivery_retry_policy.sql",
+            "0004_webhook_update_lease_fencing.sql",
+            "0005_delivery_unknown_operator_review.sql",
+            "0006_business_connections.sql",
+        ):
+            self.apply_migration(migration)
+
+        columns = {
+            row["name"]
+            for row in self.db.execute("PRAGMA table_info(telegram_business_connections)").fetchall()
+        }
+        self.assertEqual(
+            columns,
+            {
+                "connection_id_hash", "owner_user_id", "is_enabled",
+                "can_read_messages", "can_reply", "updated_at",
+            },
+        )
+        self.db.execute(
+            "INSERT INTO telegram_business_connections VALUES (?, ?, ?, ?, ?, ?)",
+            ("a" * 64, 123456789, 1, 1, 1, 100),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO telegram_business_connections VALUES (?, ?, ?, ?, ?, ?)",
+                ("a" * 64, 123456789, 1, 1, 1, 101),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO telegram_business_connections VALUES (?, ?, ?, ?, ?, ?)",
+                ("b" * 64, 123456789, 2, 1, 1, 102),
+            )
+        self.db.commit()
 
 
 if __name__ == "__main__":
