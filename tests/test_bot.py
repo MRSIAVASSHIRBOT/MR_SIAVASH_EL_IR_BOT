@@ -1,5 +1,9 @@
+import json
 import os
 import unittest
+from http.server import ThreadingHTTPServer
+from threading import Thread
+from urllib.request import urlopen
 from unittest.mock import patch
 
 from bot import (
@@ -91,11 +95,6 @@ class TelegramTransportTests(unittest.TestCase):
 
 
     def test_loopback_health_handler_returns_only_minimal_status(self):
-        import json
-        from threading import Thread
-        from urllib.request import urlopen
-        from http.server import ThreadingHTTPServer
-
         server = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
