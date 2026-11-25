@@ -76,7 +76,7 @@ jobs:
         run: python -m compileall -q bot.py bot_server.py bridge.py self_core.py scripts tests
       - name: Lint Python sources
         if: hashFiles('requirements.txt') != ''
-        run: python -m ruff check bot.py bridge.py scripts tests
+        run: python -m ruff check bot.py bridge.py self_core.py scripts tests
       - name: Run Python unit tests
         if: hashFiles('requirements.txt') != ''
         run: python -m unittest discover -s tests -v
