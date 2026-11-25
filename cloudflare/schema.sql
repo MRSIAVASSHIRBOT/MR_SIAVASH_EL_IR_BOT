@@ -87,3 +87,17 @@ CREATE TABLE IF NOT EXISTS telegram_delivery_reviews (
 
 CREATE INDEX IF NOT EXISTS idx_telegram_delivery_reviews_reviewed_at
     ON telegram_delivery_reviews (reviewed_at);
+
+-- Business Bot connection state; identifiers are stored as hashes only.
+
+CREATE TABLE IF NOT EXISTS telegram_business_connections (
+    connection_id_hash TEXT PRIMARY KEY,
+    owner_user_id INTEGER NOT NULL,
+    is_enabled INTEGER NOT NULL CHECK (is_enabled IN (0, 1)),
+    can_read_messages INTEGER NOT NULL CHECK (can_read_messages IN (0, 1)),
+    can_reply INTEGER NOT NULL CHECK (can_reply IN (0, 1)),
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_telegram_business_connections_owner
+    ON telegram_business_connections (owner_user_id, is_enabled);
