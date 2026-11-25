@@ -77,6 +77,7 @@ processing / retry ──safe retry──► processing
 1. `cloudflare/migrations/0002_delivery_unknown.sql` وضعیت `delivery_unknown` را اضافه می‌کند.
 2. `cloudflare/migrations/0003_delivery_retry_policy.sql` stateهای `failed` و `expired`، شمارندهٔ attempts، TTL، `available_at`، `last_error` و جدول attempt audit را اضافه می‌کند.
 3. `cloudflare/migrations/0004_webhook_update_lease_fencing.sql` ستون nullable `lease_token_hash` را اضافه می‌کند تا فقط مالک فعلی lease بتواند وضعیت webhook update را تغییر دهد. رکوردهای موجود با مقدار NULL حفظ می‌شوند و هر claim جدید hash توکن خودش را ثبت می‌کند. این تغییر افزایشی است؛ rollback کد Worker قدیمی می‌تواند ستون اضافی را نادیده بگیرد.
+4. `cloudflare/migrations/0005_delivery_unknown_operator_review.sql` جدول append-only برای ثبت تصمیم دستی دربارهٔ `delivery_unknown` ایجاد می‌کند. هر منبع (job یا webhook update) فقط یک تصمیم نهایی دارد؛ migration هیچ رکورد صف یا ciphertext را تغییر نمی‌دهد.
 
 Migration شمارهٔ ۰۰۰۳ رکوردهای قبلی، ciphertextها و stateهای قرنطینه را حفظ می‌کند. بعد از اجرای هر migration، تعداد رکوردها و stateها را بررسی کن. تا زمانی که داده‌های `delivery_unknown` تعیین تکلیف نشده‌اند، constraint قدیمی را برنگردان.
 
@@ -103,6 +104,7 @@ npx wrangler d1 execute mr-siavash-el-ir-bot-dev-state --local --file cloudflare
 - `TELEGRAM_BOT_TOKEN`: اجباری برای تماس با Telegram Bot API.
 - `TELEGRAM_WEBHOOK_SECRET`: اجباری برای اعتبارسنجی هدر Telegram.
 - `QUEUE_ENCRYPTION_KEY`: دقیقاً ۳۲ بایت تصادفی، با Base64URL بدون padding؛ لازم برای صف Bridge.
+- `DELIVERY_REVIEW_SECRET`: secret مستقل ۳۲ تا ۱۲۸ کاراکتری برای endpoint بازبینی قرنطینه؛ فقط در Cloudflare Secret Store و با دسترسی محدود نگهداری شود.
 - `BRIDGE_SHARED_SECRET`: حداقل ۳۲ کاراکتر تصادفی؛ باید با `TELEGRAM_BRIDGE_SHARED_SECRET` در EL_AI یکسان باشد.
 - `WEBHOOK_SETUP_SECRET`: اختیاری و موقت، فقط برای endpoint ثبت webhook؛ پس از ثبت موفق حذف شود.
 
@@ -137,6 +139,18 @@ URL عمومی Bridge باید HTTPS باشد. Hub محلی باید روی loop
 
 Cloudflare resources، Worker name یا D1 ID تولید را از این فایل نمونه کپی نکن. Deployment واقعی به backup، migration تأییدشده، secrets و acceptance test مستقل نیاز دارد.
 
+## B11 — بازبینی دستی قرنطینهٔ ارسال
+
+- `GET /admin/delivery-unknown?limit=20` فهرست metadata-only از Jobها و Updateهای `delivery_unknown` را برمی‌گرداند؛ سقف هر پاسخ ۵۰ مورد است. شناسهٔ مالک/چت، متن پیام، ciphertext و credential هرگز در خروجی نیست.
+- `POST /admin/delivery-unknown/resolve` فقط با `Authorization: Bearer DELIVERY_REVIEW_SECRET` و body محدود به ۴ KiB پذیرفته می‌شود. فیلدهای مجاز: `resource_type`، `resource_id`، `decision` و `reason_code`.
+- تصمیم‌ها: `confirmed_delivered` رکورد را به `done` و `confirmed_not_delivered` آن را به `failed` می‌برد. دلیل فقط یکی از `telegram_chat_history_checked` یا `recipient_confirmation` است.
+- انتقال وضعیت و درج `telegram_delivery_reviews` در یک `D1.batch` انجام می‌شود؛ stale record با 409 رد می‌شود و هر resource فقط یک review دارد.
+- این API هیچ‌گاه state را به `pending` یا `retry` برنمی‌گرداند. حتی تصمیم «نرسیده» نیز resend انجام نمی‌دهد؛ مالک باید درخواست جدید را خودش آغاز کند.
+- `reviewer_fingerprint` هش secret پیکربندی‌شده است و **هویت فردی** اپراتور را اثبات نمی‌کند. Secret باید اختصاصی و با دسترسی محدود باشد؛ logها فقط نتیجهٔ عملیاتی را ثبت می‌کنند، نه secret یا payload را.
+- پیش از تصمیم، اپراتور باید تاریخچهٔ گفت‌وگوی Telegram یا تأیید گیرنده را بررسی کند. موردی که شواهد کافی ندارد باید در `delivery_unknown` باقی بماند.
+
+راهنمای کامل: [Delivery quarantine review](../docs/operations/delivery-quarantine-review.md).
+
 ## Health، Monitoring و Logging
 
 - `GET /health` liveness است و عمداً هیچ جزئیات پیکربندی یا Secret برنمی‌گرداند.
@@ -158,6 +172,7 @@ Cloudflare resources، Worker name یا D1 ID تولید را از این فای
 - Webhook آزمایشی با `/start`، `/pairinfo` و `/pair` بررسی شود.
 - EL_AI با pairing واقعی و فقط scopeهای لازم، `/hub`، `/tasks` و یک Task کم‌ریسک را end-to-end پردازش کند.
 - یک مسیر Telegram 429 و یک نتیجهٔ مبهم در محیط تست بررسی شود؛ مسیر مبهم نباید replay خودکار کند.
+- B11: secret نامعتبر باید پیش از D1 رد شود؛ فهرست قرنطینه metadata-only باشد؛ تصمیم دستی و audit اتمیک شوند؛ stale review برابر 409 و هیچ تصمیمی replay خودکار نسازد.
 - تنها پس از ثبت شواهد بالا، plan مستقل برای backup/migration/deployment تولید تهیه شود.
 
 در این شاخه تست‌های CI و شبیه‌سازی E2E انجام می‌شوند؛ ارسال واقعی Telegram، اتصال live به Hub، تغییر D1 تولید و deployment در این تغییرات اجرا نشده‌اند.

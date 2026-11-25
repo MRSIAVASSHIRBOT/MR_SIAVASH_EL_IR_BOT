@@ -91,6 +91,7 @@ class DeliveryMigrationTests(unittest.TestCase):
 
         self.apply_migration("0003_delivery_retry_policy.sql")
         self.apply_migration("0004_webhook_update_lease_fencing.sql")
+        self.apply_migration("0005_delivery_unknown_operator_review.sql")
 
         session = self.db.execute("SELECT * FROM telegram_sessions WHERE client_id='client'").fetchone()
         self.assertIsNotNone(session)
@@ -141,6 +142,7 @@ class DeliveryMigrationTests(unittest.TestCase):
         self.apply_migration("0002_delivery_unknown.sql")
         self.apply_migration("0003_delivery_retry_policy.sql")
         self.apply_migration("0004_webhook_update_lease_fencing.sql")
+        self.apply_migration("0005_delivery_unknown_operator_review.sql")
         insert = ("attempt-x", 1, None, "webhook", "started", 1)
         self.db.execute(
             "INSERT INTO telegram_delivery_attempts (attempt_id, update_id, job_id, channel, outcome, started_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -158,6 +160,52 @@ class DeliveryMigrationTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute(
                 "INSERT INTO telegram_processed_updates (update_id, state, lease_until) VALUES (200, 'unknown-state', 0)"
+            )
+
+
+    def test_delivery_review_audit_is_unique_scoped_and_metadata_only(self) -> None:
+        for migration in (
+            "0002_delivery_unknown.sql",
+            "0003_delivery_retry_policy.sql",
+            "0004_webhook_update_lease_fencing.sql",
+            "0005_delivery_unknown_operator_review.sql",
+        ):
+            self.apply_migration(migration)
+
+        columns = {
+            row["name"]
+            for row in self.db.execute("PRAGMA table_info(telegram_delivery_reviews)").fetchall()
+        }
+        self.assertEqual(
+            columns,
+            {
+                "review_id", "resource_type", "resource_id", "decision",
+                "reason_code", "reviewer_fingerprint", "reviewed_at",
+            },
+        )
+
+        record = (
+            "review-1", "job", "job-unknown", "confirmed_not_delivered",
+            "telegram_chat_history_checked", "fingerprint-only", 100,
+        )
+        self.db.execute(
+            "INSERT INTO telegram_delivery_reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
+            record,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO telegram_delivery_reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("review-2", "job", "job-unknown", "confirmed_delivered", "recipient_confirmation", "fingerprint-only", 101),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO telegram_delivery_reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("review-3", "update", "101", "replayed", "recipient_confirmation", "fingerprint-only", 102),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO telegram_delivery_reviews VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("review-4", "update", "102", "confirmed_delivered", "free_text", "fingerprint-only", 103),
             )
 
 
