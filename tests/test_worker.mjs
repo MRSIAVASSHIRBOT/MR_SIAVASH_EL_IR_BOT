@@ -427,7 +427,7 @@ test("Business connection updates are owner-scoped and Business messages reply t
         update_id: 8002,
         business_message: {
           business_connection_id: "business-connection-secret",
-          from: { id: 987654321, is_bot: false },
+          from: { id: 222222222, is_bot: false },
           chat: { id: 222222222, type: "private" },
           text: "/start",
         },
@@ -446,8 +446,13 @@ test("Business connection updates are owner-scoped and Business messages reply t
 
 test("Business messages are ignored unless the recipient chat is allowlisted and reply rights are active", async () => {
   const previousFetch = globalThis.fetch;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("any-connection"),
+  );
+  const connectionIdHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const DB = businessTestDb({
-    connectionIdHash: "prehashed",
+    connectionIdHash,
     ownerUserId: 123456789,
     isEnabled: 1,
     canReadMessages: 1,
@@ -469,14 +474,14 @@ test("Business messages are ignored unless the recipient chat is allowlisted and
         update_id: 8003,
         business_message: {
           business_connection_id: "any-connection",
-          from: { id: 987654321, is_bot: false },
+          from: { id: 222222222, is_bot: false },
           chat: { id: 222222222, type: "private" },
           text: "/help",
         },
       }),
     }), {
       ...telegramOnlyEnv(DB),
-      BUSINESS_ALLOWED_CHAT_IDS: "333333333",
+      BUSINESS_ALLOWED_CHAT_IDS: "222222222",
     });
     assert.equal(response.status, 200);
     assert.equal(sendAttempts, 0);
