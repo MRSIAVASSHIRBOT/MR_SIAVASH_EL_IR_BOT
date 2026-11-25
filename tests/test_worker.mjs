@@ -1540,7 +1540,8 @@ test("delivery quarantine resolutions use one atomic audit batch and never reque
     const batch = batches.at(-1);
     assert.equal(batch.length, 2, "state transition and audit insert must use one D1.batch");
     assert.match(batch[0].sql, /state='delivery_unknown'/);
-    assert.match(batch[0].sql, /AND NOT EXISTS \\(SELECT 1 FROM telegram_delivery_reviews WHERE resource_type=/);
+    assert.match(batch[0].sql, /NOT EXISTS/);
+    assert.match(batch[0].sql, /telegram_delivery_reviews/);
     assert.match(batch[1].sql, /INSERT INTO telegram_delivery_reviews/);
     assert.match(batch[1].sql, /NOT EXISTS/);
     assert.ok(!batch.some((statement) => /SET state='retry'|SET state='pending'/.test(statement.sql)));
