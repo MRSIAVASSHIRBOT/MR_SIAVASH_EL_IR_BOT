@@ -73,7 +73,7 @@ jobs:
           python -m pip install -r requirements.txt ruff
       - name: Compile Python sources
         if: hashFiles('requirements.txt') != ''
-        run: python -m compileall -q bot.py bot_server.py bridge.py scripts tests
+        run: python -m compileall -q bot.py bot_server.py bridge.py self_core.py scripts tests
       - name: Lint Python sources
         if: hashFiles('requirements.txt') != ''
         run: python -m ruff check bot.py bridge.py scripts tests
