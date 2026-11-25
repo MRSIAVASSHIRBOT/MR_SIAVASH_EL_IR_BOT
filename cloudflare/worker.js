@@ -525,7 +525,7 @@ function businessAllowedChatIds(env) {
   const raw = String(env.BUSINESS_ALLOWED_CHAT_IDS || "").trim();
   if (!raw) return new Set();
   const entries = raw.split(",").map((item) => item.trim()).filter(Boolean);
-  if (entries.length > 100 || entries.some((item) => !/^\\d{1,16}$/.test(item) || !Number.isSafeInteger(Number(item)) || Number(item) <= 0)) {
+  if (entries.length > 100 || entries.some((item) => !/^\d{1,16}$/.test(item) || !Number.isSafeInteger(Number(item)) || Number(item) <= 0)) {
     return new Set();
   }
   return new Set(entries.map(Number));
@@ -568,6 +568,7 @@ async function handleTelegramBusinessMessage(env, update, leaseToken) {
     || chatId <= 0
     || !Number.isSafeInteger(senderId)
     || senderId <= 0
+    || chatId !== senderId
     || senderId === ownerId
     || message.from?.is_bot === true
     || !connectionId
