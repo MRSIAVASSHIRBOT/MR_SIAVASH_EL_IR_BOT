@@ -33,16 +33,18 @@ class SelfCoreGuardTests(unittest.TestCase):
             self.assertFalse((Path(temp_dir) / "data").exists())
 
     def test_engine_activation_fails_before_creating_files_or_network_clients(self):
-        code = (
-            f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
-            "import self_core; "
-            "try:\n"
-            " self_core.build_engine(1, 'api-hash', 'session', 'data/self.db', [1], 'owner')\n"
-            "except self_core.SelfCoreDisabledError as exc:\n"
-            " assert 'disabled' in str(exc).lower()\n"
-            "else:\n"
-            " raise AssertionError('legacy user-session engine unexpectedly activated')"
-        )
+        code = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import self_core
+
+try:
+    self_core.build_engine(1, "api-hash", "session", "data/self.db", [1], "owner")
+except self_core.SelfCoreDisabledError as exc:
+    assert "disabled" in str(exc).lower()
+else:
+    raise AssertionError("legacy user-session engine unexpectedly activated")
+"""
         with tempfile.TemporaryDirectory() as temp_dir:
             result = subprocess.run(
                 [sys.executable, "-c", code],
