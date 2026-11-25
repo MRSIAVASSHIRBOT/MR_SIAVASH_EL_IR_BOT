@@ -738,7 +738,7 @@ export default {
         if (resourceType === "job") {
           statements = [
             env.DB.prepare(
-              "UPDATE telegram_jobs SET state=?, lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=? WHERE job_id=? AND state='delivery_unknown'",
+              "UPDATE telegram_jobs SET state=?, lease_until=0, lease_token_hash=NULL, last_error=?, updated_at=? WHERE job_id=? AND state='delivery_unknown' AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='job' AND resource_id=telegram_jobs.job_id)",
             ).bind(nextState, marker, reviewedAt, resourceId),
             env.DB.prepare(
               "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'job', job_id, ?, ?, ?, ? FROM telegram_jobs WHERE job_id=? AND state=? AND last_error=? AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='job' AND resource_id=telegram_jobs.job_id)",
@@ -747,7 +747,7 @@ export default {
         } else {
           statements = [
             env.DB.prepare(
-              "UPDATE telegram_processed_updates SET state=?, lease_until=0, lease_token_hash=NULL, processed_at=? WHERE update_id=? AND state='delivery_unknown'",
+              "UPDATE telegram_processed_updates SET state=?, lease_until=0, lease_token_hash=NULL, processed_at=? WHERE update_id=? AND state='delivery_unknown' AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='update' AND resource_id=CAST(telegram_processed_updates.update_id AS TEXT))",
             ).bind(nextState, reviewedAt, Number(resourceId)),
             env.DB.prepare(
               "INSERT INTO telegram_delivery_reviews (review_id, resource_type, resource_id, decision, reason_code, reviewer_fingerprint, reviewed_at) SELECT ?, 'update', CAST(update_id AS TEXT), ?, ?, ?, ? FROM telegram_processed_updates WHERE update_id=? AND state=? AND processed_at=? AND NOT EXISTS (SELECT 1 FROM telegram_delivery_reviews WHERE resource_type='update' AND resource_id=CAST(telegram_processed_updates.update_id AS TEXT))",
