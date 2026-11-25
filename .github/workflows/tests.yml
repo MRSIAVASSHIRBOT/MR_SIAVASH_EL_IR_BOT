@@ -8,6 +8,7 @@ on:
       - ".github/workflows/**"
       - "bot.py"
       - "bot_server.py"
+      - "self_core.py"
       - "bridge.py"
       - "cloudflare/**"
       - "scripts/**"
@@ -59,10 +60,10 @@ jobs:
           python -m pip install -r requirements.txt ruff
       - name: Compile Python sources
         if: hashFiles('requirements.txt') != ''
-        run: python -m compileall -q bot.py bot_server.py bridge.py scripts tests
+        run: python -m compileall -q bot.py bot_server.py self_core.py bridge.py scripts tests
       - name: Lint Python sources
         if: hashFiles('requirements.txt') != ''
-        run: python -m ruff check bot.py bridge.py scripts tests
+        run: python -m ruff check bot.py self_core.py bridge.py scripts tests
       - name: Run Python unit tests
         if: hashFiles('requirements.txt') != ''
         run: python -m unittest discover -s tests -v
