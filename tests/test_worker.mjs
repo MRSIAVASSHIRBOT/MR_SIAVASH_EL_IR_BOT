@@ -18,11 +18,20 @@ const bridgeEnv = {
   DB: { prepare() { throw new Error("DB must not be accessed before bridge authentication"); } },
 };
 
-function updateOnlyDb() {
+function updateOnlyDb({ missingSchemaTable = null } = {}) {
+  const queries = [];
   return {
+    queries,
     prepare(sql) {
       return {
-        first: async () => sql.includes("SELECT 1 AS ok") ? { ok: 1 } : null,
+        first: async () => {
+          queries.push(sql);
+          if (sql.includes("SELECT 1 AS ok")) return { ok: 1 };
+          if (missingSchemaTable && sql.includes(`FROM ${missingSchemaTable}`)) {
+            throw new Error("D1 schema is incomplete");
+          }
+          return null;
+        },
         bind(...values) {
           return {
             first: async () => {
@@ -38,13 +47,13 @@ function updateOnlyDb() {
   };
 }
 
-function telegramOnlyEnv() {
+function telegramOnlyEnv(DB = updateOnlyDb()) {
   return {
     TELEGRAM_BOT_TOKEN: "test-token",
     TELEGRAM_WEBHOOK_SECRET: bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
     TELEGRAM_WEBHOOK_URL: bridgeEnv.TELEGRAM_WEBHOOK_URL,
     ALLOWED_TELEGRAM_USER_ID: "123456789",
-    DB: updateOnlyDb(),
+    DB,
   };
 }
 
@@ -317,12 +326,28 @@ test("/ready checks Telegram edge readiness without requiring the optional Bridg
     status: "not_ready",
     service: "mr-siavash-el-ir-bot-edge",
   });
-  const ready = await worker.fetch(new Request("https://worker.example/ready"), telegramOnlyEnv());
+  const readyEnv = telegramOnlyEnv();
+  const ready = await worker.fetch(new Request("https://worker.example/ready"), readyEnv);
   assert.equal(ready.status, 200);
   assert.deepEqual(await ready.json(), {
     status: "ready",
     service: "mr-siavash-el-ir-bot-edge",
   });
+  assert.equal(readyEnv.DB.queries.filter((query) => query.includes("LIMIT 0")).length, 6);
+});
+
+
+test("/ready rejects an incomplete D1 schema without exposing the failed probe", async () => {
+  const response = await worker.fetch(
+    new Request("https://worker.example/ready"),
+    telegramOnlyEnv(updateOnlyDb({ missingSchemaTable: "telegram_delivery_reviews" })),
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), {
+    status: "not_ready",
+    service: "mr-siavash-el-ir-bot-edge",
+  });
+  assert.doesNotMatch(JSON.stringify(await response.clone().json()), /telegram_delivery_reviews|schema|migration/i);
 });
 
 test("Telegram edge readiness is unaffected by malformed optional Bridge configuration", async () => {
