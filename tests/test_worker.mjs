@@ -1029,7 +1029,10 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     },
   };
   const previousFetch = globalThis.fetch;
+  const previousConsoleError = console.error;
+  const loggedEvents = [];
   let sendAttempts = 0;
+  console.error = (line) => loggedEvents.push(String(line));
   globalThis.fetch = async () => {
     sendAttempts += 1;
     const payload = sendAttempts === 1
@@ -1063,6 +1066,15 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     assert.equal(rejected.headers.get("retry-after"), "7");
     assert.equal(state, "retry");
     assert.equal(sendAttempts, 1);
+    assert.equal(loggedEvents.length, 1);
+    const retryEvent = JSON.parse(loggedEvents[0]);
+    assert.deepEqual(retryEvent, {
+      event: "telegram_update_retry_scheduled",
+      attempt: 1,
+      retry_after: 7,
+      reason: "rate_limited",
+    });
+    assert.equal(loggedEvents[0].includes("7654323"), false);
 
     const retried = await worker.fetch(request(), env);
     assert.equal(retried.status, 200);
@@ -1071,8 +1083,49 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     assert.equal(sendAttempts, 2);
   } finally {
     globalThis.fetch = previousFetch;
+    console.error = previousConsoleError;
   }
 });
+
+test("webhook failure telemetry excludes Telegram update IDs", async () => {
+  const loggedEvents = [];
+  const previousConsoleError = console.error;
+  console.error = (line) => loggedEvents.push(String(line));
+  const updateId = 7654324;
+  const request = new Request("https://worker.example/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Telegram-Bot-Api-Secret-Token": bridgeEnv.TELEGRAM_WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({
+      update_id: updateId,
+      message: {
+        from: { id: 123456789 },
+        chat: { id: 123456789, type: "private" },
+        text: "/start",
+      },
+    }),
+  });
+
+  try {
+    const response = await worker.fetch(request, {
+      ...bridgeEnv,
+      DB: { prepare() { throw new Error("simulated D1 failure"); } },
+    });
+    assert.equal(response.status, 503);
+    assert.equal(loggedEvents.length, 1);
+    const failureEvent = JSON.parse(loggedEvents[0]);
+    assert.deepEqual(failureEvent, {
+      event: "telegram_update_failed",
+      reason: "internal_error",
+    });
+    assert.equal(loggedEvents[0].includes(String(updateId)), false);
+  } finally {
+    console.error = previousConsoleError;
+  }
+});
+
 test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegram completion is idempotent", async () => {
   let updateState = null;
   let queuedJob = null;
