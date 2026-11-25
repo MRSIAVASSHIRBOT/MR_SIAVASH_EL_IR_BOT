@@ -904,6 +904,9 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     },
   };
   const previousFetch = globalThis.fetch;
+  const previousConsoleError = console.error;
+  const loggedEvents = [];
+  console.error = (...args) => loggedEvents.push(args.join(" "));
   let sendAttempts = 0;
   globalThis.fetch = async () => {
     sendAttempts += 1;
@@ -938,6 +941,14 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     assert.equal(rejected.headers.get("retry-after"), "7");
     assert.equal(state, "retry");
     assert.equal(sendAttempts, 1);
+    assert.equal(loggedEvents.length, 1);
+    const retryEvent = JSON.parse(loggedEvents[0]);
+    assert.equal(retryEvent.event, "telegram_update_retry_scheduled");
+    assert.equal(retryEvent.attempt, 1);
+    assert.equal(retryEvent.retry_after, 7);
+    assert.equal(retryEvent.reason, "rate_limited");
+    assert.equal(Object.hasOwn(retryEvent, "update_id"), false);
+    assert.equal(loggedEvents[0].includes("7654323"), false);
 
     const retried = await worker.fetch(request(), env);
     assert.equal(retried.status, 200);
@@ -946,6 +957,7 @@ test("explicit Telegram rejection releases a webhook update for a safe retry", a
     assert.equal(sendAttempts, 2);
   } finally {
     globalThis.fetch = previousFetch;
+    console.error = previousConsoleError;
   }
 });
 test("end-to-end webhook → encrypted D1 queue → signed EL_AI pull → Telegram completion is idempotent", async () => {
