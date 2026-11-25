@@ -79,7 +79,7 @@ def main() -> int:
         result = telegram_call(token, "setWebhook", {
             "url": webhook_url,
             "secret_token": secret,
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "business_connection", "business_message"],
             "drop_pending_updates": False,
         })
         if result is not True:
