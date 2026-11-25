@@ -30,6 +30,12 @@ The `whisper_analyze()` function calculates basic writing statistics and passes 
 
 This is sensitive personal inference. It must not be applied to third-party messages or uploaded text without an appropriate lawful basis and explicit, informed authorization. The current review does not authorize such profiling or any expansion of this capability.
 
+### Self Core chat scope and AI fallback
+
+In `SelfEngine.on_incoming()`, the default for `ai_fallback` is `true`. The handler checks that a message is private, but the inspected path does not consult the `self_saved_chats` table before running rules, AFK responses, or the optional `ai_fn`. If this engine is started with an AI callback, private messages outside a separately enforced allowlist could be sent to that callback.
+
+This behavior was not changed because it is an existing feature in the protected Self Core file. Before connecting the engine to a real account or remote AI provider, the owner must decide whether an explicit per-chat allowlist and an explicit AI-fallback opt-in are required. No default or feature was changed by this review.
+
 ### Network and security utilities
 
 The source contains network reconnaissance and security-analysis executors, including DNS, GeoIP, subdomain, port, directory, header, SSL, CVE, and credential-pattern utilities. Their presence alone does not establish misuse. Before enabling them, restrict operation to systems the owner controls or is explicitly authorized to assess, add target-scope validation, and preserve auditable operation logs without sensitive payloads.
