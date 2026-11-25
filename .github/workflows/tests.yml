@@ -21,6 +21,7 @@ on:
       - ".github/workflows/**"
       - "bot.py"
       - "bot_server.py"
+      - "self_core.py"
       - "bridge.py"
       - "cloudflare/**"
       - "scripts/**"
