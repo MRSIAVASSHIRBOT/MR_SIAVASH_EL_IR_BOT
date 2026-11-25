@@ -51,7 +51,7 @@ class SessionCredentialStore:
                 raise RuntimeError("No trusted OS credential store is available; refusing plaintext session storage.")
         except RuntimeError:
             raise
-        except Exception as exc:  # noqa: BLE001 - third-party keyring backends expose varying exception types.
+        except Exception as exc:
             raise RuntimeError("The OS credential store is unavailable.") from exc
         return api
 
@@ -59,7 +59,7 @@ class SessionCredentialStore:
         api = self._api()
         try:
             return api.get_password(self.SERVICE_NAME, self.account) or ""
-        except Exception as exc:  # noqa: BLE001 - normalize platform-specific credential-store failures.
+        except Exception as exc:
             raise RuntimeError("Could not read the Telegram session from the OS credential store.") from exc
 
     def set(self, session_string):
@@ -70,7 +70,7 @@ class SessionCredentialStore:
             api.set_password(self.SERVICE_NAME, self.account, session_string)
             if api.get_password(self.SERVICE_NAME, self.account) != session_string:
                 raise RuntimeError("The OS credential store did not confirm the saved session.")
-        except Exception as exc:  # noqa: BLE001 - normalize platform-specific credential-store failures.
+        except Exception as exc:
             raise RuntimeError("Could not securely store the Telegram session in the OS credential store.") from exc
 
 
@@ -205,7 +205,7 @@ class RuleEngine:
                 if r["match_type"] == "exact":
                     hit = low.strip() == r["pattern"].lower().strip()
                 elif r["match_type"] == "regex":
-                    hit = re.search(r["pattern"], text, re.I) is not None
+                    hit = re.search(r["pattern"], text, re.IGNORECASE) is not None
                 elif r["match_type"] == "startswith":
                     hit = low.startswith(r["pattern"].lower())
                 else:
@@ -250,7 +250,7 @@ def safe_calc(expr):
             if not isinstance(n, allowed):
                 return "❌ فقط عملگر ریاضی"
         return str(eval(compile(tree, "<calc>", "eval"), {"__builtins__": {}}, {}))
-    except Exception:
+    except (ArithmeticError, SyntaxError, ValueError, TypeError, OverflowError):
         return "❌ نامعتبر"
 
 
@@ -369,7 +369,7 @@ class SelfEngine:
             if self.bot:
                 self.bot.send_message(admin_id, prompt)
             return await asyncio.wait_for(fut, timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
         finally:
             self.pending_input.pop(admin_id, None)
@@ -412,8 +412,10 @@ class SelfEngine:
             self._stats["received"] += 1
             text = event.raw_text or ""
 
-            if self.db.one("SELECT 1 FROM self_enemies WHERE user_id=?", (sid,)):
-                if self.db.flag("shield", True):
+            if (
+                self.db.one("SELECT 1 FROM self_enemies WHERE user_id=?", (sid,))
+                and self.db.flag("shield", True)
+            ):
                     self._stats["blocked"] += 1
                     if event.is_private:
                         try:
