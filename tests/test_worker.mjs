@@ -343,11 +343,12 @@ test("/ready rejects an incomplete D1 schema without exposing the failed probe",
     telegramOnlyEnv(updateOnlyDb({ missingSchemaTable: "telegram_delivery_reviews" })),
   );
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), {
+  const body = await response.json();
+  assert.deepEqual(body, {
     status: "not_ready",
     service: "mr-siavash-el-ir-bot-edge",
   });
-  assert.doesNotMatch(JSON.stringify(await response.clone().json()), /telegram_delivery_reviews|schema|migration/i);
+  assert.doesNotMatch(JSON.stringify(body), /telegram_delivery_reviews|schema|migration/i);
 });
 
 test("Telegram edge readiness is unaffected by malformed optional Bridge configuration", async () => {
