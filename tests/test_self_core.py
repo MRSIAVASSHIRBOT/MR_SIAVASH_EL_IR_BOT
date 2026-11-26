@@ -48,10 +48,12 @@ class SelfCoreBaselineTests(unittest.TestCase):
 
         first = rules.match("hello", 100)
         repeated = rules.match("hello", 100)
+        exhausted = rules.match("hello", 100)
         other_user = rules.match("hello", 200)
 
         self.assertEqual(first["reply"], "higher priority")
-        self.assertIsNone(repeated)
+        self.assertEqual(repeated["reply"], "lower priority")
+        self.assertIsNone(exhausted)
         self.assertEqual(other_user["reply"], "higher priority")
 
     def test_invalid_regex_does_not_stop_later_rule_matching(self) -> None:
