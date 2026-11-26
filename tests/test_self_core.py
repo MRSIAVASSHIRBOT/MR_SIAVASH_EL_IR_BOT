@@ -31,7 +31,7 @@ class SelfCoreBaselineTests(unittest.TestCase):
         rules.add("hello", "contains reply", match_type="contains")
         rules.add("start", "prefix reply", match_type="startswith")
         rules.add("exact phrase", "exact reply", match_type="exact")
-        rules.add(r"order\\s+\\d+", "regex reply", match_type="regex")
+        rules.add(r"order\s+\d+", "regex reply", match_type="regex")
 
         self.assertEqual(rules.match("say HELLO", 1)["reply"], "contains reply")
         self.assertEqual(rules.match("starting here", 2)["reply"], "prefix reply")
