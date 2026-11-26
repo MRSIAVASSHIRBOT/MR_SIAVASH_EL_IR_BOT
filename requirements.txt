@@ -1,2 +1,20 @@
-# Required for secure OS credential storage (Windows Credential Manager, macOS Keychain, Linux Secret Service).
+# Telegram bot and HTTP runtime
+pyTelegramBotAPI>=4.23.0
+requests>=2.31.0
+httpx>=0.27.0
+telethon>=1.36.0
+flask>=3.0.0
+
+# AI and speech provider adapters
+groq>=0.9.0
+
+# Image, document and data utilities
+Pillow>=10.0.0
+beautifulsoup4>=4.12.0
+numpy>=1.24.0
+scipy>=1.11.0
+qrcode[pil]>=7.4.0
+jdatetime>=4.1.0
+
+# OS-backed credential storage
 keyring>=25.7.0,<27
