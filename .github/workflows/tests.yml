@@ -29,6 +29,8 @@ on:
       - ".github/workflows/**"
       - "bot.py"
       - "bot_server.py"
+      - "MR_SIAVASH_EL_IR_BOT.py"
+      - "ai_router.py"
       - "self_core.py"
       - "bridge.py"
       - "cloudflare/**"
