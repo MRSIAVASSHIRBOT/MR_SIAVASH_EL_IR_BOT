@@ -8,6 +8,8 @@ on:
       - ".github/workflows/**"
       - "bot.py"
       - "bot_server.py"
+      - "MR_SIAVASH_EL_IR_BOT.py"
+      - "ai_router.py"
       - "self_core.py"
       - "bridge.py"
       - "cloudflare/**"
@@ -73,7 +75,7 @@ jobs:
           python -m pip install -r requirements.txt ruff
       - name: Compile Python sources
         if: hashFiles('requirements.txt') != ''
-        run: python -m compileall -q bot.py bot_server.py bridge.py scripts tests
+        run: python -m compileall -q MR_SIAVASH_EL_IR_BOT.py self_core.py ai_router.py bot.py bot_server.py bridge.py scripts tests
       - name: Lint Python sources
         if: hashFiles('requirements.txt') != ''
         run: python -m ruff check bot.py bridge.py scripts tests
