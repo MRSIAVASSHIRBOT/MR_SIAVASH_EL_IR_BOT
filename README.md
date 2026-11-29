@@ -14,6 +14,8 @@
 
 ## Capability compatibility
 
+Canonical runtime repository: `MRSIAVASSHIRBOT/MR_SIAVASH_EL_AI`.
+
 The canonical catalogue is maintained in EL_AI. The current manifest records 58 requested items, 56 canonical implementations, and two aliases; aliases are not additional implementations. Keep adapter parity tied to the versioned catalogue rather than copying Telegram runtime or ownership logic into this repository.
 
 این مخزن، لایهٔ پشتیبان سازگاری و آداپتورهای قابلیت‌های تلگرام است؛ اجرای اصلی ربات و چرخهٔ عمر Telegram در `MR_SIAVASH_EL_AI` قرار دارد. جزئیات Worker/D1/Bridge در ادامه صرفاً سابقه و مرجع فنی برای توسعهٔ ایزوله و مهاجرت هستند.
