@@ -1,0 +1,13 @@
+{
+  "contract_version": "telegram-capabilities.v1",
+  "repository_role": "supporting-compatibility-and-adapters",
+  "canonical_runtime": "MRSIAVASSHIRBOT/MR_SIAVASH_EL_AI",
+  "catalogue": "https://github.com/MRSIAVASSHIRBOT/MR_SIAVASH_EL_AI/blob/main/docs/roadmap/TELEGRAM_CAPABILITY_CATALOGUE_2026-11-29.md",
+  "requested_items": 58,
+  "canonical_implementations": 56,
+  "aliases": {"46": 13, "50": 14},
+  "production_bot_owner": "MR_SIAVASH_EL_AI",
+  "independent_bot_runtime": false,
+  "default_external_side_effects": "disabled",
+  "secret_collection": "prohibited"
+}
