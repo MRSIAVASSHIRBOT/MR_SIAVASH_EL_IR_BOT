@@ -11,3 +11,15 @@ def test_supporting_repository_manifest_declares_single_canonical_runtime():
     assert manifest["canonical_implementations"] == 56
     assert manifest["aliases"] == {"46": 13, "50": 14}
     assert manifest["independent_bot_runtime"] is False
+
+
+def test_readme_matches_supporting_repository_ownership_contract():
+    root = Path(__file__).parents[1]
+    manifest = json.loads((root / "capability-contract.json").read_text(encoding="utf-8"))
+    readme = (root / "README.md").read_text(encoding="utf-8")
+
+    assert manifest["repository_role"] == "supporting-compatibility-and-adapters"
+    assert manifest["canonical_runtime"] in readme
+    assert "sole canonical Telegram runtime" in readme
+    assert "not an independent production Telegram bot" in readme
+    assert "Historical Worker/Bridge implementation (reference only)" in readme

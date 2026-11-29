@@ -1,8 +1,27 @@
 # MR_SIAVASH_EL_IR_BOT
 
-ربات تلگرام با لایهٔ Cloudflare Worker، صف پایدار D1 و اتصال امضاشده به مصرف‌کنندهٔ Bridge در `MR_SIAVASH_EL_AI` و سپس APIهای مجاز `MR_SIAVASH_HUB_AI`.
+> [!IMPORTANT]
+> **Current repository role (2026-11-29): supporting compatibility and adapters only.** `MR_SIAVASH_EL_AI` is the sole canonical Telegram runtime and owns Telegram update intake (polling/webhook), identity, command routing, conversations, and user-facing delivery. This repository is **not an independent production Telegram bot** and must not introduce a second polling/webhook consumer for the same bot token.
+>
+> The machine-readable source of truth is [`capability-contract.json`](capability-contract.json); the accepted scope and work sequence are in [`docs/SUPPORTING_REPOSITORY_SCOPE_2026-11-29.md`](docs/SUPPORTING_REPOSITORY_SCOPE_2026-11-29.md). The Cloudflare Worker/D1/Bridge material below is retained as historical compatibility/reference material for isolated development, migration, and parity testing. It is not the current production target architecture. Do not use this repository to change live webhooks, production D1, Cloudflare resources, secrets, or external side effects.
 
-## معماری
+## Current ownership boundaries
+
+- **EL_AI:** canonical Telegram runtime, bot lifecycle, Telegram identity, update intake, commands, conversations, and delivery.
+- **HUB:** authoritative private memory, durable tasks, tool policy, approvals, scoped integration APIs, and audit.
+- **This repository:** compatibility adapters, independently tested reusable components, legacy behavior fixtures, migration/parity tests, typed contracts, and safe import/export tooling.
+- **EL_AGENT and MR_SIAVASH_AI:** retain their separate device-execution and public digital-platform responsibilities; neither becomes a second Telegram runtime.
+
+## Capability compatibility
+
+Canonical runtime repository: `MRSIAVASSHIRBOT/MR_SIAVASH_EL_AI`.
+
+The canonical catalogue is maintained in EL_AI. The current manifest records 58 requested items, 56 canonical implementations, and two aliases; aliases are not additional implementations. Keep adapter parity tied to the versioned catalogue rather than copying Telegram runtime or ownership logic into this repository.
+
+این مخزن، لایهٔ پشتیبان سازگاری و آداپتورهای قابلیت‌های تلگرام است؛ اجرای اصلی ربات و چرخهٔ عمر Telegram در `MR_SIAVASH_EL_AI` قرار دارد. جزئیات Worker/D1/Bridge در ادامه صرفاً سابقه و مرجع فنی برای توسعهٔ ایزوله و مهاجرت هستند.
+
+## Historical Worker/Bridge implementation (reference only)
+
 
 - Telegram فقط به Cloudflare Worker از طریق HTTPS webhook متصل می‌شود.
 - Worker پیام‌های مالک را اعتبارسنجی می‌کند، payload را با AES-256-GCM رمز می‌کند و Job را در D1 ذخیره می‌کند.
