@@ -16,7 +16,7 @@
 
 The canonical catalogue is maintained in EL_AI. The current manifest records 58 requested items, 56 canonical implementations, and two aliases; aliases are not additional implementations. Keep adapter parity tied to the versioned catalogue rather than copying Telegram runtime or ownership logic into this repository.
 
-ربات تلگرام با لایهٔ Cloudflare Worker، صف پایدار D1 و اتصال امضاشده به مصرف‌کنندهٔ Bridge در `MR_SIAVASH_EL_AI` و سپس APIهای مجاز `MR_SIAVASH_HUB_AI`.
+این مخزن، لایهٔ پشتیبان سازگاری و آداپتورهای قابلیت‌های تلگرام است؛ اجرای اصلی ربات و چرخهٔ عمر Telegram در `MR_SIAVASH_EL_AI` قرار دارد. جزئیات Worker/D1/Bridge در ادامه صرفاً سابقه و مرجع فنی برای توسعهٔ ایزوله و مهاجرت هستند.
 
 ## Historical Worker/Bridge implementation (reference only)
 
