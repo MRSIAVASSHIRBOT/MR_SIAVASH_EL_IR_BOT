@@ -9,7 +9,7 @@ flask>=3.0.0
 groq>=0.9.0
 
 # Image, document and data utilities
-Pillow>=10.0.0
+Pillow>=13.0.0
 beautifulsoup4>=4.12.0
 numpy>=1.24.0
 scipy>=1.11.0
