@@ -1,4 +1,8 @@
-# Cloudflare Telegram Edge
+# Legacy Cloudflare Telegram Edge (reference only)
+
+> [!WARNING]
+> **Historical compatibility documentation — not the current production architecture.** As of 2026-11-29, `MR_SIAVASH_EL_AI` owns the sole canonical Telegram runtime, including polling/webhook intake, identity, command routing, conversations, and delivery. The Worker/D1/Bridge design below is retained for legacy compatibility, isolated development, migration, and parity tests only. Do not deploy this Worker as a competing production ingress or register another webhook/polling consumer for the same bot token. Any production Telegram changes belong in EL_AI and must pass the ecosystem's approved integration and release gates.
+
 
 این راهنما مربوط به Worker همین مخزن است. برای آزمایش از Worker و D1 جداگانهٔ توسعه استفاده کن؛ هیچ‌یک از نمونه‌های این سند مجوز تغییر منابع تولید نیست.
 
