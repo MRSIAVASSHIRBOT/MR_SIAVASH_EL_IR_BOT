@@ -1,6 +1,6 @@
 # Telegram bot and HTTP runtime
 pyTelegramBotAPI>=4.23.0
-requests>=2.31.0
+requests>=2.34.2
 httpx>=0.27.0
 telethon>=1.36.0
 flask>=3.0.0
