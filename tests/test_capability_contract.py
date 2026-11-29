@@ -1,0 +1,13 @@
+import json
+from pathlib import Path
+
+
+def test_supporting_repository_manifest_declares_single_canonical_runtime():
+    manifest_path = Path(__file__).parents[1] / "capability-contract.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["contract_version"] == "telegram-capabilities.v1"
+    assert manifest["canonical_runtime"] == "MRSIAVASSHIRBOT/MR_SIAVASH_EL_AI"
+    assert manifest["requested_items"] == 58
+    assert manifest["canonical_implementations"] == 56
+    assert manifest["aliases"] == {"46": 13, "50": 14}
+    assert manifest["independent_bot_runtime"] is False
