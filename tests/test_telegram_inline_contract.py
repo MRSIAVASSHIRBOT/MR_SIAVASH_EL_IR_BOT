@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 
 from telegram_inline_contract import (
     TelegramInlineContractError,
@@ -32,6 +34,20 @@ class TelegramInlineContractTests(unittest.TestCase):
 
     def test_non_inline_update_returns_none(self):
         self.assertIsNone(normalize_inline_query_update({"update_id": 1, "message": {}}))
+
+    def test_registered_schema_matches_the_versioned_contract(self):
+        root = Path(__file__).parents[1]
+        manifest = json.loads((root / "capability-contract.json").read_text(encoding="utf-8"))
+        schema_path = root / manifest["inline_query_contract"]
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            schema["properties"]["contract_version"]["const"],
+            "telegram-inline-query.v1",
+        )
+        self.assertEqual(
+            schema["properties"]["event_type"]["const"],
+            "inline_query",
+        )
 
     def test_rejects_malformed_inline_contract_inputs(self):
         invalid_updates = [
