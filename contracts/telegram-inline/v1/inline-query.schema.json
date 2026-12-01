@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "telegram-inline-query.v1",
+  "title": "Telegram Inline Query Contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "event_type",
+    "update_id",
+    "query_id",
+    "telegram_user_id",
+    "query",
+    "offset"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "telegram-inline-query.v1"
+    },
+    "event_type": {
+      "const": "inline_query"
+    },
+    "update_id": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "query_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^\\\\S+$"
+    },
+    "telegram_user_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "query": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[^\\\\u0000-\\\\u001f\\\\u007f]*$"
+    },
+    "offset": {
+      "type": "string",
+      "maxLength": 64
+    }
+  }
+}
