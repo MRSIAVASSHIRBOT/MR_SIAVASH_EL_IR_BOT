@@ -61,9 +61,8 @@ class TelegramInlineContractTests(unittest.TestCase):
             {"update_id": 2, "inline_query": {"id": "x", "from": {"id": 1}, "query": "ok", "offset": "x" * 65}},
         ]
         for update in invalid_updates:
-            with self.subTest(update=update):
-                with self.assertRaises(TelegramInlineContractError):
-                    normalize_inline_query_update(update)
+            with self.subTest(update=update), self.assertRaises(TelegramInlineContractError):
+                normalize_inline_query_update(update)
 
 
 if __name__ == "__main__":
