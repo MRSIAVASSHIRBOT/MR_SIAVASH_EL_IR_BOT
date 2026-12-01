@@ -23,3 +23,15 @@ def test_readme_matches_supporting_repository_ownership_contract():
     assert "sole canonical Telegram runtime" in readme
     assert "not an independent production Telegram bot" in readme
     assert "Historical Worker/Bridge implementation (reference only)" in readme
+
+
+def test_inline_query_contract_is_versioned_and_documented():
+    root = Path(__file__).parents[1]
+    manifest = json.loads((root / "capability-contract.json").read_text(encoding="utf-8"))
+    schema_path = root / manifest["inline_query_contract"]
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert schema["properties"]["contract_version"]["const"] == "telegram-inline-query.v1"
+    assert schema["properties"]["event_type"]["const"] == "inline_query"
+    assert "normalized by" in readme
+    assert "EL_AI remains responsible for answering live inline queries" in readme
