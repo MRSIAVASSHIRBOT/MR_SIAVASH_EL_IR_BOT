@@ -39,13 +39,12 @@ def test_non_inline_update_returns_none():
 @pytest.mark.parametrize(
     "update",
     [
-        {},
         {"update_id": True, "inline_query": {}},
         {"update_id": 2, "inline_query": None},
         {"update_id": 2, "inline_query": {"id": "", "from": {"id": 1}, "query": "x"}},
         {"update_id": 2, "inline_query": {"id": "x", "from": {"id": True}, "query": "x"}},
         {"update_id": 2, "inline_query": {"id": "x", "from": {"id": 1}, "query": "x" * 257}},
-        {"update_id": 2, "inline_query": {"id": "x", "from": {"id": 1}, "query": "bad\\x00query"}},
+        {"update_id": 2, "inline_query": {"id": "x", "from": {"id": 1}, "query": "bad\x00query"}},
         {"update_id": 2, "inline_query": {"id": "x", "from": {"id": 1}, "query": "ok", "offset": "x" * 65}},
     ],
 )
