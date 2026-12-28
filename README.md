@@ -107,3 +107,11 @@ Local checks:
 python -m compileall -q adapters tests
 python -m unittest tests.test_toolkit_adapters -v
 ```
+
+
+## Adapter capabilities and parity status
+
+The reusable local adapters are documented in [docs/TOOLKIT_ADAPTERS.md](docs/TOOLKIT_ADAPTERS.md). The current implementation-versus-integration checklist is in [docs/ADAPTER_PARITY_MATRIX_2026-12-28.md](docs/ADAPTER_PARITY_MATRIX_2026-12-28.md).
+
+The package now includes bounded text/document/archive/image utilities, local OCR and sticker conversion, opt-in speech adapters, AI provider routing with OS-backed credentials, and versioned Telegram Business/media-reference contracts. These are adapters and contracts, not a second Telegram runtime. Business replies and media ingestion still require implementation and end-to-end testing in the canonical `MR_SIAVASH_EL_AI` runtime and its private artifact service.
+
