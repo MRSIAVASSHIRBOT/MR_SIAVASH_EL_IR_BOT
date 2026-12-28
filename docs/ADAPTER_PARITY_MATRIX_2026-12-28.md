@@ -15,7 +15,7 @@ This matrix is evidence-based. “Implemented” means a reusable adapter or con
 | Unit conversion | Implemented | Length, mass, temperature. |
 | QR | Implemented | PNG generation. |
 | Image utilities | Implemented | JPEG/PNG/WEBP info, bounded resize, metadata removal on re-encode. |
-| Document extraction | Implemented | TXT/Markdown/HTML/JSON/CSV, PDF and DOCX text. |
+| Document extraction | Implemented | TXT/Markdown/HTML/JSON/CSV, PDF, DOCX and bounded XLSX text. |
 | Archives | Implemented | Bounded ZIP inspection and in-memory single-member read; no disk extraction. |
 | OCR | Implemented as local adapter | Requires native Tesseract executable and language packs on the host. |
 | Voice transcription | Implemented as injected provider adapter | Caller supplies client and obtains consent for external audio processing. |
@@ -23,6 +23,7 @@ This matrix is evidence-based. “Implemented” means a reusable adapter or con
 | Sticker conversion | Implemented | Bounded image-to-WebP conversion. |
 | AI provider routing | Implemented and hardened | Priority/fallback, per-chat override, per-request generation values, validated provider config, no redirects. |
 | AI provider secret handling | Implemented | OS Keyring or environment variables only; JSON config/export omits key values. |
+| Capability registry | Implemented | Named adapter dispatch, caller-provided scope checks, and explicit consent gate for external data transfer; it does not authenticate callers. |
 | Telegram Business | Adapter and schema implemented | Owner-bound connection hash, distinct customer actor, private-chat allowlist, text-only; no live update ingress/reply. |
 | Media intake | Contract/validator implemented | Opaque artifact reference validation only; no private object store, Telegram download or end-to-end transport. |
 
