@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mr-siavash.invalid/contracts/media/v1/attachment-ref.schema.json",
+  "title": "Private Telegram media attachment reference",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "artifact_ref", "media_kind", "content_type", "size_bytes", "sha256", "owner_user_id", "chat_id"],
+  "properties": {
+    "contract_version": { "const": "media-attachment-ref.v1" },
+    "artifact_ref": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
+    "media_kind": { "enum": ["photo", "video", "document", "audio", "voice", "animation", "sticker"] },
+    "content_type": { "type": "string", "maxLength": 120 },
+    "size_bytes": { "type": "integer", "minimum": 1, "maximum": 20971520 },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "owner_user_id": { "type": "integer", "minimum": 1 },
+    "chat_id": { "type": "integer", "minimum": 1 },
+    "file_name": { "type": "string", "maxLength": 255 },
+    "width": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "duration_seconds": { "type": "number", "minimum": 0, "maximum": 1800 }
+  }
+}
