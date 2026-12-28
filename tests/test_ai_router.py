@@ -318,6 +318,46 @@ class AIRouterBaselineTests(unittest.TestCase):
                 self.router.ask("hello", **kwargs)
         self.assertEqual(self.session.posts, [])
 
+    def test_provider_keys_never_enter_the_json_configuration_file(self) -> None:
+        provider = self.provider("private-provider")
+        self.router.add(provider)
+        with open(self.router.config_path, encoding="utf-8") as file:
+            persisted = json.load(file)
+        serialized = json.dumps(persisted)
+        self.assertNotIn(provider.api_key, serialized)
+        self.assertNotIn("api_key", persisted["providers"][0])
+        self.assertTrue(persisted["providers"][0]["api_key_configured"])
+        self.assertEqual(self.credentials.get("private-provider"), provider.api_key)
+
+    def test_default_provider_environment_keys_survive_restart_without_json_storage(self) -> None:
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"GROQ_API_KEY": "env-only-provider-key"}, clear=True):
+            first = AIRouter(
+                config_path=self.router.config_path,
+                override_path=self.router.override_path,
+                http_session=FakeSession(),
+                credential_store=self.credentials,
+            )
+            second = AIRouter(
+                config_path=self.router.config_path,
+                override_path=self.router.override_path,
+                http_session=FakeSession(),
+                credential_store=self.credentials,
+            )
+            self.assertEqual(first.get("groq").api_key, "env-only-provider-key")
+            self.assertEqual(second.get("groq").api_key, "env-only-provider-key")
+
+    def test_explicit_keyring_set_and_remove_api_key(self) -> None:
+        provider = self.provider("secure")
+        provider.api_key = ""
+        self.router.add(provider)
+        self.router.set_api_key("secure", "stored-in-fake-keyring")
+        self.assertEqual(self.router.get("secure").api_key, "stored-in-fake-keyring")
+        self.router.remove_api_key("secure")
+        self.assertEqual(self.router.get("secure").api_key, "")
+        self.assertIsNone(self.credentials.get("secure"))
+
 
 if __name__ == "__main__":
     unittest.main()
