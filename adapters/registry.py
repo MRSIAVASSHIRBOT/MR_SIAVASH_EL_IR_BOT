@@ -13,7 +13,6 @@ from .content import (
     read_zip_member,
 )
 from .media import (
-    image_info,
     image_to_sticker_webp,
     ocr_image,
     synthesize_speech_gtts,
@@ -33,6 +32,7 @@ from .toolkit import (
     generate_password,
     generate_qr_png,
     hash_text,
+    image_info,
     resize_image,
     safe_calculate,
     text_statistics,
