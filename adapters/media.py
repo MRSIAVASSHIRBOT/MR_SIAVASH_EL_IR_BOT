@@ -37,7 +37,7 @@ def ocr_image(data: bytes, *, language: str = "eng", timeout_seconds: int = 12) 
         result = pytesseract.image_to_string(image, lang=language, timeout=timeout_seconds)
     except ImportError:
         raise AdapterError("Install pytesseract and the Tesseract OCR engine") from None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - optional local/provider backends expose different exceptions
         # Keep local paths and process details out of user-visible error messages.
         raise AdapterError(f"Local OCR failed ({type(error).__name__})") from None
     if not isinstance(result, str):
