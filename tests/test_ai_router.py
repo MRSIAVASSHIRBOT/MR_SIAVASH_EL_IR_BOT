@@ -289,8 +289,9 @@ class AIRouterBaselineTests(unittest.TestCase):
         exported = self.router.export_config()
         encoded = json.dumps(exported)
         self.assertNotIn(provider.api_key, encoded)
-        self.assertNotIn("api_key", exported["providers"][0])
-        self.assertTrue(exported["providers"][0]["api_key_configured"])
+        exported_provider = next(item for item in exported["providers"] if item["name"] == provider.name)
+        self.assertNotIn("api_key", exported_provider)
+        self.assertTrue(exported_provider["api_key_configured"])
 
     def test_import_ignores_external_secret_and_preserves_local_credential(self) -> None:
         local = self.provider("configured")
@@ -325,8 +326,9 @@ class AIRouterBaselineTests(unittest.TestCase):
             persisted = json.load(file)
         serialized = json.dumps(persisted)
         self.assertNotIn(provider.api_key, serialized)
-        self.assertNotIn("api_key", persisted["providers"][0])
-        self.assertTrue(persisted["providers"][0]["api_key_configured"])
+        persisted_provider = next(item for item in persisted["providers"] if item["name"] == provider.name)
+        self.assertNotIn("api_key", persisted_provider)
+        self.assertTrue(persisted_provider["api_key_configured"])
         self.assertEqual(self.credentials.get("private-provider"), provider.api_key)
 
     def test_default_provider_environment_keys_survive_restart_without_json_storage(self) -> None:
