@@ -370,6 +370,19 @@ class AIRouterBaselineTests(unittest.TestCase):
         self.assertEqual(self.router.get("mutable").api_key, original_secret)
         self.assertEqual(self.credentials.get("mutable"), original_secret)
 
+    def test_update_provider_settings_is_atomic_and_keeps_secret(self) -> None:
+        provider = self.provider("atomic")
+        self.router.add(provider)
+        original_secret = provider.api_key
+        updated = self.router.update_provider_settings("atomic", model="new-model", enabled=False)
+        self.assertEqual(updated.model, "new-model")
+        self.assertFalse(updated.enabled)
+        self.assertEqual(self.router.get("atomic").api_key, original_secret)
+        with self.assertRaises(ValueError):
+            self.router.update_provider_settings("atomic", base_url="http://remote.example/v1")
+        self.assertEqual(self.router.get("atomic").base_url, "https://atomic.example/v1")
+        self.assertTrue(self.router.update_provider_settings("atomic", enabled=True).enabled)
+
     def test_update_provider_refuses_unknown_provider_and_invalid_url(self) -> None:
         with self.assertRaises(ValueError):
             self.router.update_provider(self.provider("missing"))
