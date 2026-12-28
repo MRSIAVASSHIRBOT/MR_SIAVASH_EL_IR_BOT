@@ -97,18 +97,30 @@ CI و تست‌های شبیه‌سازی‌شده، صحت کد و قراردا
 
 ## Local capability adapters
 
-The `adapters.toolkit` package adds reusable, deterministic utilities for the canonical EL_AI runtime: text statistics, Base64, hashing, JSON formatting, unified diff, bounded arithmetic, unit conversion, UUID/password generation, QR PNG, bounded image metadata/resizing, PDF and DOCX text extraction, and a strict authorized-domain allowlist validator.
+The `adapters` package contains bounded local text, calculation, unit, QR, image, document, archive, Excel, OCR, voice, TTS, Business-normalization and media-reference adapters. It also exposes a scoped registry and a local AES-256-GCM encrypted artifact store for isolated development.
 
-These are local adapters only. They do not create a second Telegram poller/webhook, perform network scans, execute subprocesses, or access arbitrary paths. Provider-backed functions such as AI generation, translation, live prices and weather remain integrations owned by EL_AI/HUB. See [docs/TOOLKIT_ADAPTERS.md](docs/TOOLKIT_ADAPTERS.md).
+AI provider routing is hardened for per-chat overrides, per-request generation settings, validated endpoints and OS-backed credentials. Provider JSON files/exports do not contain API key values; legacy plaintext keys are scrubbed and must be configured again through the environment or trusted Keyring.
+
+These are supporting adapters, not a second Telegram runtime. Service-backed AI/audio calls require explicit scopes and consent. Private-media storage in this branch is a local acceptance backend; production object storage and the canonical EL_AI consumer still require separate implementation and testing.
+
+Documentation:
+- [Toolkit capability guide](docs/TOOLKIT_ADAPTERS.md)
+- [Canonical EL_AI consumer integration guide](docs/EL_AI_ADAPTER_INTEGRATION.md)
+- [Capability parity matrix](docs/ADAPTER_PARITY_MATRIX_2026-12-28.md)
 
 Local checks:
 
 ```bash
-python -m compileall -q adapters tests
-python -m unittest tests.test_toolkit_adapters -v
+python -m pip install -r requirements.txt ruff
+python -m compileall -q MR_SIAVASH_EL_IR_BOT.py self_core.py ai_router.py bot.py bot_server.py bridge.py adapters scripts tests
+python -m ruff check adapters ai_router.py bot.py bridge.py scripts tests
+python -m unittest discover -s tests -v
+npm run test:worker
+docker build --tag mr-siavash-el-ir-bot:local .
 ```
 
-
+The Docker build check does not start the historical bot entrypoint. In CI, a separate smoke test confirms Tesseract English/Persian language data and Python OCR/PDF/XLSX imports inside the built image.
+ 
 ## Adapter capabilities and parity status
 
 The reusable local adapters are documented in [docs/TOOLKIT_ADAPTERS.md](docs/TOOLKIT_ADAPTERS.md). The current implementation-versus-integration checklist is in [docs/ADAPTER_PARITY_MATRIX_2026-12-28.md](docs/ADAPTER_PARITY_MATRIX_2026-12-28.md).
