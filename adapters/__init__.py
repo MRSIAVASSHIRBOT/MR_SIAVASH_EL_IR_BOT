@@ -2,7 +2,7 @@
 
 from .content import extract_text_file, html_to_text, inspect_zip_archive, read_zip_member
 from .credentials import ProviderCredentialStore
-from .media import image_to_sticker_webp, ocr_image, synthesize_speech_gtts, transcribe_audio
+from .media import image_to_sticker_webp, ocr_image, synthesize_speech_gtts, transcribe_audio, validate_attachment_ref
 
 from .toolkit import (
     AdapterError,
@@ -50,5 +50,6 @@ __all__ = [
     "text_statistics",
     "transcribe_audio",
     "unified_diff",
+    "validate_attachment_ref",
     "validate_authorized_domain",
 ]
