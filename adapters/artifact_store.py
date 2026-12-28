@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
 import hmac
 import os
@@ -12,6 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .media import validate_attachment_ref
-from .toolkit import AdapterError, MAX_FILE_BYTES
+from .toolkit import MAX_FILE_BYTES, AdapterError
 
 MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 ARTIFACT_REF_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
@@ -175,7 +175,7 @@ class EncryptedArtifactStore:
         file_name: str | None = None,
         width: int | None = None,
         height: int | None = None,
-        duration_seconds: int | float | None = None,
+        duration_seconds: float | None = None,
     ) -> dict[str, Any]:
         owner_user_id = _positive_id(owner_user_id, "owner_user_id")
         chat_id = _positive_id(chat_id, "chat_id")
