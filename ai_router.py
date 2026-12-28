@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -237,6 +237,25 @@ class AIRouter:
                     self._save()
                     return
             raise ValueError("provider does not exist")
+
+    def update_provider_settings(self, name: str, **changes: Any) -> Provider:
+        """Atomically update validated non-secret fields while preserving credentials."""
+        allowed = {
+            "kind", "base_url", "model", "enabled", "priority",
+            "timeout", "max_tokens", "temperature", "extra_headers", "extra_body",
+        }
+        if not changes or set(changes) - allowed:
+            raise ValueError("provider update contains unsupported fields")
+        with self.lock:
+            existing = self.get(name)
+            if existing is None:
+                raise ValueError("provider does not exist")
+            candidate = replace(existing, **changes)
+            validate_provider(candidate)
+            index = next(i for i, provider in enumerate(self.providers) if provider.name == name)
+            self.providers[index] = candidate
+            self._save()
+            return candidate
 
     def set_api_key(self, name: str, api_key: str) -> None:
         provider = self.get(name)
