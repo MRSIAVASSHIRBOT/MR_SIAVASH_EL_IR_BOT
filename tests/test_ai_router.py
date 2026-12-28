@@ -302,6 +302,40 @@ class AIRouterBaselineTests(unittest.TestCase):
         self.assertTrue(self.router.import_config(exported))
         self.assertEqual(self.router.get("configured").api_key, local.api_key)
 
+    def test_legacy_plaintext_provider_key_is_scrubbed_from_json_without_migration(self) -> None:
+        import os
+
+        with open(self.router.config_path, encoding="utf-8") as file:
+            config = json.load(file)
+        custom = self.provider("legacy-provider")
+        config["providers"].append({
+            "name": custom.name,
+            "kind": custom.kind,
+            "base_url": custom.base_url,
+            "model": custom.model,
+            "api_key": "old-plaintext-secret",
+            "enabled": True,
+            "priority": 44,
+            "timeout": 5,
+            "max_tokens": 96,
+            "temperature": 0.25,
+            "extra_headers": {},
+            "extra_body": {},
+        })
+        with open(self.router.config_path, "w", encoding="utf-8") as file:
+            json.dump(config, file)
+        clone = AIRouter(
+            config_path=self.router.config_path,
+            override_path=self.router.override_path,
+            http_session=FakeSession(),
+            credential_store=self.credentials,
+        )
+        self.assertEqual(clone.get("legacy-provider").api_key, "")
+        with open(self.router.config_path, encoding="utf-8") as file:
+            rewritten = file.read()
+        self.assertNotIn("old-plaintext-secret", rewritten)
+        self.assertNotIn('"api_key":', rewritten)
+
     def test_override_requires_existing_enabled_provider_and_removal_clears_it(self) -> None:
         with self.assertRaises(ValueError):
             self.router.set_override(123, "missing")
