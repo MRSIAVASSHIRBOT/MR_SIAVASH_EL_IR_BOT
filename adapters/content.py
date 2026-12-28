@@ -141,9 +141,7 @@ def extract_xlsx_text(
         total_chars = 0
         for sheet in sheets:
             output.append(f"[{sheet.title[:100]}]")
-            row_count = 0
-            for row in sheet.iter_rows(values_only=True):
-                row_count += 1
+            for row_count, row in enumerate(sheet.iter_rows(values_only=True), start=1):
                 if row_count > max_rows:
                     raise AdapterError(f"Worksheet exceeds the {max_rows}-row limit")
                 if len(row) > max_columns:
