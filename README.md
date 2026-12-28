@@ -56,7 +56,7 @@ The reusable Telegram Inline Query payload is documented in [contracts/telegram-
 Copy-Item .env.example .env
 python -m pip install -r requirements.txt
 npm run test:worker
-python -m compileall -q bot.py bridge.py scripts tests
+python -m compileall -q MR_SIAVASH_EL_IR_BOT.py self_core.py ai_router.py bot.py bot_server.py bridge.py adapters scripts tests
 python -m unittest discover -s tests -v
 ```
 
