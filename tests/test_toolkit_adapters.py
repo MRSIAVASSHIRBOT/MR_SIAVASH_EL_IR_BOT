@@ -70,6 +70,8 @@ class TextAndFormatTests(unittest.TestCase):
             with self.subTest(target=target), self.assertRaises(AdapterError):
                 validate_authorized_domain(target, ["example.com"])
         with self.assertRaises(AdapterError):
+            validate_authorized_domain("192.0.2.1", ["192.0.2.1"])
+        with self.assertRaises(AdapterError):
             validate_authorized_domain("example.com", [])
 
 
