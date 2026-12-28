@@ -157,6 +157,8 @@ def extract_xlsx_text(
                         values.append(str(value.isoformat())[:2000])
                     else:
                         values.append(str(value)[:2000])
+                while values and not values[-1]:
+                    values.pop()
                 line = " | ".join(values).rstrip()
                 if line.strip():
                     output.append(line)
