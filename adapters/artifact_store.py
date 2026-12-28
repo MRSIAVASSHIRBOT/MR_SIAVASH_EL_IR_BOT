@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 import os
@@ -11,7 +12,6 @@ import sqlite3
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +105,6 @@ class EncryptedArtifactStore:
                 os.chmod(self.database_path, 0o600)
             except OSError:
                 raise RuntimeError("Could not restrict artifact metadata database permissions") from None
-            connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS private_artifacts (
