@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mr-siavash.invalid/contracts/telegram-business/v1/business-connection.schema.json",
+  "title": "Telegram Business connection capability state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "connection_ref", "owner_user_id", "is_enabled", "can_read_messages", "can_reply"],
+  "properties": {
+    "contract_version": { "const": "telegram-business-connection.v1" },
+    "connection_ref": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "owner_user_id": { "type": "integer", "minimum": 1 },
+    "is_enabled": { "type": "boolean" },
+    "can_read_messages": { "type": "boolean" },
+    "can_reply": { "type": "boolean" }
+  }
+}
