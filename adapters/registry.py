@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .content import extract_text_file, inspect_zip_archive, read_zip_member
+from .content import extract_text_file, extract_xlsx_text, inspect_zip_archive, read_zip_member
 from .media import (
     image_info,
     image_to_sticker_webp,
@@ -52,6 +52,8 @@ def _extract_document(filename: str, data: bytes, *, max_pages: int = 100) -> st
         return extract_pdf_text(data, max_pages=max_pages)
     if suffix == "docx":
         return extract_docx_text(data)
+    if suffix == "xlsx":
+        return extract_xlsx_text(data)
     return extract_text_file(filename, data)
 
 
