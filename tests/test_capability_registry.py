@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
+from adapters.artifact_store import EncryptedArtifactStore
 from adapters.registry import CapabilityRegistry
 from adapters.toolkit import AdapterError
 
@@ -77,6 +80,73 @@ class CapabilityRegistryTests(unittest.TestCase):
             registry.invoke("system.execute", {}, granted_scopes=set())
         with self.assertRaisesRegex(AdapterError, "arguments must be an object"):
             registry.invoke("math.calculate", [], granted_scopes={"math:calculate"})
+
+    def test_artifact_operations_use_trusted_owner_and_chat_context(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = EncryptedArtifactStore(
+                root / "artifacts",
+                root / "metadata.sqlite3",
+                b"z" * 32,
+            )
+            registry = CapabilityRegistry(artifact_store=store)
+            description = {entry["capability_id"] for entry in registry.describe()}
+            self.assertTrue({
+                "media.artifact.create", "media.artifact.read", "media.artifact.delete",
+            }.issubset(description))
+
+            scopes = {"media:write"}
+            reference = registry.invoke(
+                "media.artifact.create",
+                {
+                    "media_kind": "photo",
+                    "content_type": "image/png",
+                    "data": b"\x89PNG\r\n\x1a\nregistry-image",
+                    "file_name": "photo.png",
+                },
+                granted_scopes=scopes,
+                owner_user_id=123,
+                chat_id=456,
+            )
+            with self.assertRaisesRegex(AdapterError, "trusted runtime context"):
+                registry.invoke(
+                    "media.artifact.create",
+                    {
+                        "owner_user_id": 123,
+                        "chat_id": 456,
+                        "media_kind": "photo",
+                        "content_type": "image/png",
+                        "data": b"\x89PNG\r\n\x1a\nregistry-image",
+                    },
+                    granted_scopes=scopes,
+                    owner_user_id=123,
+                    chat_id=456,
+                )
+            payload, restored = registry.invoke(
+                "media.artifact.read",
+                {"artifact_ref": reference["artifact_ref"]},
+                granted_scopes={"media:read"},
+                owner_user_id=123,
+                chat_id=456,
+            )
+            self.assertEqual(payload, b"\x89PNG\r\n\x1a\nregistry-image")
+            self.assertEqual(restored, reference)
+            with self.assertRaisesRegex(AdapterError, "authorized scope"):
+                registry.invoke(
+                    "media.artifact.read",
+                    {"artifact_ref": reference["artifact_ref"]},
+                    granted_scopes={"media:read"},
+                    owner_user_id=999,
+                    chat_id=456,
+                )
+            self.assertTrue(registry.invoke(
+                "media.artifact.delete",
+                {"artifact_ref": reference["artifact_ref"]},
+                granted_scopes={"media:delete"},
+                owner_user_id=123,
+                chat_id=456,
+            ))
+
 
 
 if __name__ == "__main__":
