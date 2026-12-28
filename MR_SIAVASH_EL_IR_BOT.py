@@ -925,10 +925,22 @@ def _setm(m, n):
     if p and m.text: p.model = m.text.strip(); AI._save(); bot.reply_to(m, "✅")
 def _setk(m, n):
     p = AI.get(n)
-    if p and m.text: p.api_key = "" if m.text.strip().lower()=="none" else m.text.strip(); AI._save()
-    try: bot.delete_message(m.chat.id, m.message_id)
-    except: pass
-    bot.reply_to(m, "✅")
+    result = "❌ ذخیره امن انجام نشد؛ Keyring معتبر سیستم‌عامل در دسترس نیست"
+    if p and m.text:
+        try:
+            if m.text.strip().lower() == "none":
+                AI.remove_api_key(n)
+                result = "✅ کلید محلی حذف شد"
+            else:
+                AI.set_api_key(n, m.text.strip())
+                result = "✅ کلید در فضای امن سیستم ذخیره شد"
+        except (RuntimeError, ValueError):
+            result = "❌ ذخیره امن ممکن نیست؛ از متغیر محیطی مختص Provider استفاده کن"
+    try:
+        bot.delete_message(m.chat.id, m.message_id)
+    except Exception:
+        pass
+    bot.send_message(m.chat.id, result)
 def _setp(m, n):
     if m.text and m.text.strip().isdigit():
         p = AI.get(n)
