@@ -40,6 +40,8 @@ class XlsxAdapterTests(unittest.TestCase):
         self.assertIn("[Orders]", result)
         self.assertIn("Product | Quantity", result)
         self.assertIn("Notebook | 3", result)
+        self.assertEqual(result.splitlines()[1], "Product | Quantity")
+        self.assertNotIn("\\\\n", result)
         # data_only mode does not execute spreadsheet formulas.
         self.assertNotIn("=1+1", result)
 
