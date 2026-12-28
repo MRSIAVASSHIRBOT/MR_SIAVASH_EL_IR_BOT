@@ -1,5 +1,6 @@
 """Reusable, side-effect-limited capability adapters for EL_AI."""
 
+from .credentials import ProviderCredentialStore
 from .content import extract_text_file, html_to_text, inspect_zip_archive, read_zip_member
 from .media import image_to_sticker_webp, ocr_image, synthesize_speech_gtts, transcribe_audio
 
@@ -25,6 +26,7 @@ from .toolkit import (
 
 __all__ = [
     "AdapterError",
+    "ProviderCredentialStore",
     "extract_text_file",
     "html_to_text",
     "inspect_zip_archive",
