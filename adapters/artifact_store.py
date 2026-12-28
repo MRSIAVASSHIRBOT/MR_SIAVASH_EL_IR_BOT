@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -99,7 +100,7 @@ class EncryptedArtifactStore:
         self.max_artifacts = max_artifacts
         self._clock = clock
         self._lock = threading.RLock()
-        with self._connect() as connection:
+        with self._connection() as connection:
             try:
                 os.chmod(self.database_path, 0o600)
             except OSError:
@@ -135,6 +136,14 @@ class EncryptedArtifactStore:
         connection = sqlite3.connect(self.database_path, timeout=15)
         connection.row_factory = sqlite3.Row
         return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def _aad(metadata: dict[str, Any]) -> bytes:
@@ -265,7 +274,7 @@ class EncryptedArtifactStore:
         owner_user_id = _positive_id(owner_user_id, "owner_user_id")
         chat_id = _positive_id(chat_id, "chat_id")
         path = self._artifact_path(artifact_ref)
-        with self._lock, self._connect() as connection:
+        with self._lock, self._connection() as connection:
             row = connection.execute(
                 """
                 SELECT * FROM private_artifacts
