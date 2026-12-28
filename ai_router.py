@@ -173,7 +173,13 @@ class AIRouter:
 
     def _load_provider_credential(self, provider_name: str) -> str:
         env_name = f"AI_PROVIDER_{re.sub(r'[^A-Za-z0-9]', '_', provider_name).upper()}_API_KEY"
-        environment_key = os.environ.get(env_name, "")
+        legacy_names = {
+            "groq": "GROQ_API_KEY",
+            "openrouter": "OPENROUTER_API_KEY",
+            "together": "TOGETHER_API_KEY",
+            "huggingface": "HUGGINGFACE_API_KEY",
+        }
+        environment_key = os.environ.get(env_name) or os.environ.get(legacy_names.get(provider_name.lower(), ""), "")
         if environment_key:
             return environment_key
         return self.credential_store.get(provider_name) or ""
