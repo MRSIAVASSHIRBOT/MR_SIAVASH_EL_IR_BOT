@@ -52,7 +52,7 @@ class ProviderCredentialStore:
             return None
         try:
             value = self._keyring.get_password(self.SERVICE, account)
-        except Exception:
+        except Exception:  # noqa: BLE001 - keyring backend errors vary by platform
             return None
         return value if isinstance(value, str) and value else None
 
