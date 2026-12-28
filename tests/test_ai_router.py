@@ -49,15 +49,31 @@ class FakeSession:
         return self.get_responses.pop(0)
 
 
+class FakeCredentialStore:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    def get(self, name: str) -> str | None:
+        return self.values.get(name)
+
+    def set(self, name: str, secret: str) -> None:
+        self.values[name] = secret
+
+    def delete(self, name: str) -> None:
+        self.values.pop(name, None)
+
+
 class AIRouterBaselineTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
         self.session = FakeSession()
+        self.credentials = FakeCredentialStore()
         self.router = AIRouter(
             config_path=str(root / "ai_providers.json"),
             override_path=str(root / "ai_overrides.json"),
             http_session=self.session,
+            credential_store=self.credentials,
         )
 
     def tearDown(self) -> None:
@@ -228,6 +244,7 @@ class AIRouterBaselineTests(unittest.TestCase):
             config_path=self.router.config_path,
             override_path=self.router.override_path,
             http_session=FakeSession(),
+            credential_store=self.credentials,
         )
 
         self.assertTrue(clone.import_config(exported))
