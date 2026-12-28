@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import re
 
-from .toolkit import AdapterError, MAX_FILE_BYTES, _open_bounded_image, _image_module
+from .toolkit import AdapterError, _open_bounded_image, _image_module
 
 
 def image_to_sticker_webp(data: bytes, *, max_dimension: int = 512, quality: int = 90) -> bytes:
