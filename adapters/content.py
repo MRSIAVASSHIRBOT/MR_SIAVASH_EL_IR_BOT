@@ -105,14 +105,16 @@ def inspect_zip_archive(data: bytes) -> list[dict[str, int | str | bool]]:
             output = []
             for item in entries:
                 name = item.filename
+                trimmed_name = name[:-1] if name.endswith("/") else name
+                raw_parts = trimmed_name.split("/")
                 path = PurePosixPath(name)
                 if (
-                    not name
-                    or name.startswith(("/", "\\")) 
+                    not trimmed_name
+                    or name.startswith(("/", "\\"))
                     or "\\" in name
-                    or any(part in {"", ".", ".."} for part in path.parts)
+                    or any(part in {"", ".", ".."} for part in raw_parts)
                     or path.is_absolute()
-                    or ":" in path.parts[0]
+                    or ":" in raw_parts[0]
                     or name in seen
                 ):
                     raise AdapterError("ZIP archive contains an unsafe or duplicate member name")
