@@ -94,3 +94,16 @@ GitHub Actions شامل این بررسی‌هاست:
 CI و تست‌های شبیه‌سازی‌شده، صحت کد و قرارداد را بررسی می‌کنند؛ اما جایگزین smoke test واقعی نیستند. تا وقتی D1 Migrationها، Secrets، Telegram webhook، pairing، مجوزهای Hub و round-trip واقعی در محیط کنترل‌شده تأیید نشده‌اند، این شاخه یا Worker را production-ready تلقی نکن.
 
 در این تغییرات هیچ Secret، Cloudflare production config، D1 زنده، Telegram webhook واقعی یا deployment تولیدی تغییر داده نشده است.
+
+## Local capability adapters
+
+The `adapters.toolkit` package adds reusable, deterministic utilities for the canonical EL_AI runtime: text statistics, Base64, hashing, JSON formatting, unified diff, bounded arithmetic, unit conversion, UUID/password generation, QR PNG, bounded image metadata/resizing, PDF and DOCX text extraction, and a strict authorized-domain allowlist validator.
+
+These are local adapters only. They do not create a second Telegram poller/webhook, perform network scans, execute subprocesses, or access arbitrary paths. Provider-backed functions such as AI generation, translation, live prices and weather remain integrations owned by EL_AI/HUB. See [docs/TOOLKIT_ADAPTERS.md](docs/TOOLKIT_ADAPTERS.md).
+
+Local checks:
+
+```bash
+python -m compileall -q adapters tests
+python -m unittest tests.test_toolkit_adapters -v
+```
