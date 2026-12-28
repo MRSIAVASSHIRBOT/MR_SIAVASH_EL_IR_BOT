@@ -129,6 +129,7 @@ class AIRouter:
 
     def _load(self) -> None:
         os.makedirs(os.path.dirname(self.config_path) or ".", exist_ok=True)
+        scrub_legacy_credentials = False
         if os.path.exists(self.config_path):
             try:
                 with open(self.config_path, encoding="utf-8") as file:
@@ -140,6 +141,7 @@ class AIRouter:
                             continue
                         config = dict(item)
                         legacy_key = config.pop("api_key", "")
+                        scrub_legacy_credentials = scrub_legacy_credentials or bool(legacy_key)
                         config.pop("api_key_configured", None)
                         name = config.get("name", "")
                         provider = validate_provider(
@@ -157,6 +159,9 @@ class AIRouter:
                 logger.warning("Could not load provider configuration (%s)", type(error).__name__)
         if not self.providers:
             self.providers = self._defaults()
+            self._save()
+        elif scrub_legacy_credentials:
+            # Remove historical plaintext values from disk; never migrate them automatically.
             self._save()
         if os.path.exists(self.override_path):
             try:
