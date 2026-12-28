@@ -50,7 +50,7 @@ def html_to_text(source: str) -> str:
     try:
         parser.feed(source)
         parser.close()
-    except Exception:
+    except Exception:  # noqa: BLE001 - HTMLParser implementation exceptions vary by Python version
         raise AdapterError("HTML document could not be parsed") from None
     lines = [re.sub(r"\s+", " ", part).strip() for part in parser.parts]
     return "\n".join(line for line in lines if line)[:MAX_TEXT_CHARS]
