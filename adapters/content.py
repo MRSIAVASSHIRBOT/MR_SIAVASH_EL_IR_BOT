@@ -91,6 +91,90 @@ def extract_text_file(filename: str, data: bytes) -> str:
     raise AdapterError("Unsupported text format")
 
 
+def extract_xlsx_text(
+    data: bytes,
+    *,
+    max_sheets: int = 20,
+    max_rows: int = 5_000,
+    max_columns: int = 200,
+    max_cells: int = 40_000,
+) -> str:
+    """Extract cached cell values from a bounded XLSX workbook.
+
+    The workbook is opened read-only and data_only; formulas/macros are never
+    executed. External links are not retained, and the archive is not extracted
+    to the filesystem.
+    """
+    if not isinstance(data, bytes) or not data or len(data) > MAX_FILE_BYTES:
+        raise AdapterError("XLSX must be non-empty bytes no larger than 10 MiB")
+    for value, label, maximum in (
+        (max_sheets, "max_sheets", 20),
+        (max_rows, "max_rows", 5_000),
+        (max_columns, "max_columns", 200),
+        (max_cells, "max_cells", 40_000),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+            raise AdapterError(f"{label} must be between 1 and {maximum}")
+    entries = inspect_zip_archive(data)
+    names = {str(item["name"]) for item in entries}
+    if "xl/vbaProject.bin" in names:
+        raise AdapterError("Macro-enabled workbooks are not processed")
+    if "[Content_Types].xml" not in names or not any(name.startswith("xl/worksheets/") for name in names):
+        raise AdapterError("Input is not a supported XLSX workbook")
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        raise AdapterError("Install openpyxl to extract XLSX workbooks") from None
+    workbook = None
+    try:
+        workbook = load_workbook(
+            io.BytesIO(data),
+            read_only=True,
+            data_only=True,
+            keep_links=False,
+        )
+        sheets = workbook.worksheets
+        if not sheets or len(sheets) > max_sheets:
+            raise AdapterError(f"Workbook must contain 1-{max_sheets} worksheets")
+        output = []
+        total_cells = 0
+        total_chars = 0
+        for sheet in sheets:
+            output.append(f"[{sheet.title[:100]}]")
+            row_count = 0
+            for row in sheet.iter_rows(values_only=True):
+                row_count += 1
+                if row_count > max_rows:
+                    raise AdapterError(f"Worksheet exceeds the {max_rows}-row limit")
+                if len(row) > max_columns:
+                    raise AdapterError(f"Worksheet exceeds the {max_columns}-column limit")
+                total_cells += len(row)
+                if total_cells > max_cells:
+                    raise AdapterError(f"Workbook exceeds the {max_cells}-cell limit")
+                values = []
+                for value in row:
+                    if value is None:
+                        values.append("")
+                    elif hasattr(value, "isoformat"):
+                        values.append(str(value.isoformat())[:2000])
+                    else:
+                        values.append(str(value)[:2000])
+                line = " | ".join(values).rstrip()
+                if line.strip():
+                    output.append(line)
+                    total_chars += len(line) + 1
+                    if total_chars > MAX_EXTRACTED_CHARS:
+                        raise AdapterError("Extracted workbook text exceeds the configured limit")
+        return "\\n".join(output)
+    except AdapterError:
+        raise
+    except Exception:  # noqa: BLE001 - openpyxl parsing errors differ across versions
+        raise AdapterError("XLSX is malformed or extraction failed") from None
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+
 def inspect_zip_archive(data: bytes) -> list[dict[str, int | str | bool]]:
     """Inspect a ZIP archive without extracting it to disk."""
     if not isinstance(data, bytes) or not data or len(data) > MAX_FILE_BYTES:
