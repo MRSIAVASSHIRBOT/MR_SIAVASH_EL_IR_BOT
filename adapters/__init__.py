@@ -1,5 +1,6 @@
 """Reusable, side-effect-limited capability adapters for EL_AI."""
 
+from .artifact_store import EncryptedArtifactStore
 from .content import (
     extract_text_file,
     extract_xlsx_text,
@@ -41,6 +42,7 @@ __all__ = [
     "AdapterError",
     "Capability",
     "CapabilityRegistry",
+    "EncryptedArtifactStore",
     "ProviderCredentialStore",
     "base64_decode",
     "base64_encode",
