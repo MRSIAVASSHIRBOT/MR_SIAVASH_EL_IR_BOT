@@ -24,7 +24,7 @@ Status: locally implemented and unit-tested adapters for consumption by the cano
 - QR PNG generation.
 - JPEG/PNG/WEBP image metadata and resize; re-encoding drops source EXIF/GPS metadata.
 - WebP sticker conversion uses a transparent square canvas and fixed output dimensions.
-- OCR uses local Tesseract via `pytesseract`; install the native Tesseract engine and the requested language pack separately. No image is sent to a remote OCR service by this adapter.
+- OCR uses local Tesseract via `pytesseract`; the Docker image installs Tesseract with English and Persian language data. Other hosts need the native Tesseract engine and requested language pack installed separately. No image is sent to a remote OCR service by this adapter.
 - Audio transcription accepts an explicitly injected Groq-compatible client. The caller must disclose that the recording leaves the local machine and obtain consent before calling it.
 - gTTS synthesis sends the supplied text to Google's speech service. It is not a private/local operation; caller consent and an appropriate disclosure are required.
 
