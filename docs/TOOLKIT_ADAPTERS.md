@@ -44,8 +44,9 @@ Status: locally implemented and unit-tested adapters for consumption by the cano
 
 ### Private media contract
 - The media attachment validator accepts an opaque private `artifact_ref`, media kind, allowlisted MIME, byte count, SHA-256 and owner/chat scope.
+- `EncryptedArtifactStore` provides an isolated local backend with AES-256-GCM encryption at rest, opaque refs, owner/chat-bound reads/deletes, signature checks for common media, TTL expiry, capacity limits, and 0700/0600 storage permissions. Its encryption key must be injected from a secret manager; the store never writes the key to disk. This backend is for local development/acceptance only, not a production Cloudflare R2 replacement.
 - Raw Telegram `file_id`, public object URLs and filesystem paths are not accepted as attachment references.
-- The JSON schema defines the interface only. An authenticated private object store, time-limited retrieval grants, deletion lifecycle, and EL_AI consumer still need to be implemented and integration-tested in the canonical runtime.
+- The JSON schema and local encrypted backend define the local interface. A production private object store, short-lived authenticated retrieval grants, deletion lifecycle, and EL_AI consumer still need to be implemented and integration-tested in the canonical runtime.
 
 
 ## Capability registry
