@@ -10,7 +10,7 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 
-from .toolkit import MAX_FILE_BYTES, MAX_TEXT_CHARS, AdapterError
+from .toolkit import MAX_EXTRACTED_CHARS, MAX_FILE_BYTES, MAX_TEXT_CHARS, AdapterError
 
 MAX_ARCHIVE_ENTRIES = 500
 MAX_ARCHIVE_EXPANDED_BYTES = 25 * 1024 * 1024
