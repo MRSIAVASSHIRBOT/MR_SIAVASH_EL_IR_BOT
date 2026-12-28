@@ -233,6 +233,73 @@ class AIRouterBaselineTests(unittest.TestCase):
         self.assertEqual(clone.get("configured").model, "test-model")
         self.assertEqual(clone.get_override(777), "configured")
 
+    def test_generation_settings_are_forwarded_to_provider_without_mutating_config(self) -> None:
+        provider = self.provider("alpha")
+        self.router.providers = [provider]
+        self.session.post_responses.append(self.completion("custom settings"))
+        result = self.router.ask("hello", max_tokens=123, temperature=1.2)
+        self.assertEqual(result, ("custom settings", "alpha"))
+        request_body = self.session.posts[0][1]["json"]
+        self.assertEqual(request_body["max_tokens"], 123)
+        self.assertEqual(request_body["temperature"], 1.2)
+        self.assertEqual(provider.max_tokens, 96)
+        self.assertEqual(provider.temperature, 0.25)
+        self.assertFalse(self.session.posts[0][1]["allow_redirects"])
+
+    def test_ollama_generation_settings_are_forwarded(self) -> None:
+        provider = self.provider("local", kind="ollama", base_url="http://127.0.0.1:11434")
+        self.session.post_responses.append(FakeResponse({"message": {"content": "ok"}}))
+        self.router._call_ollama(provider, "hello", None, max_tokens=777, temperature=0.4)
+        body = self.session.posts[0][1]["json"]
+        self.assertEqual(body["options"]["num_predict"], 777)
+        self.assertEqual(body["options"]["temperature"], 0.4)
+        self.assertFalse(self.session.posts[0][1]["allow_redirects"])
+
+    def test_provider_validation_rejects_plain_http_remote_and_reserved_headers(self) -> None:
+        with self.assertRaises(ValueError):
+            self.router.add(self.provider("remote", base_url="http://remote.example/v1"))
+        unsafe = self.provider("unsafe")
+        unsafe.extra_headers = {"Authorization": "attacker-key"}
+        with self.assertRaises(ValueError):
+            self.router.add(unsafe)
+        with self.assertRaises(ValueError):
+            self.router.add(self.provider("userinfo", base_url="https://user:pass@example.com/v1"))
+
+    def test_export_never_contains_provider_api_keys(self) -> None:
+        provider = self.provider("secret-provider")
+        self.router.add(provider)
+        exported = self.router.export_config()
+        encoded = json.dumps(exported)
+        self.assertNotIn(provider.api_key, encoded)
+        self.assertNotIn("api_key", exported["providers"][0])
+        self.assertTrue(exported["providers"][0]["api_key_configured"])
+
+    def test_import_ignores_external_secret_and_preserves_local_credential(self) -> None:
+        local = self.provider("configured")
+        self.router.add(local)
+        exported = self.router.export_config()
+        exported["providers"][0]["api_key"] = "attacker-supplied-secret"
+        exported["providers"][0].pop("api_key_configured", None)
+        self.assertTrue(self.router.import_config(exported))
+        self.assertEqual(self.router.get("configured").api_key, local.api_key)
+
+    def test_override_requires_existing_enabled_provider_and_removal_clears_it(self) -> None:
+        with self.assertRaises(ValueError):
+            self.router.set_override(123, "missing")
+        provider = self.provider("selected")
+        self.router.add(provider)
+        self.router.set_override(123, "selected")
+        self.assertEqual(self.router.get_override(123), "selected")
+        self.router.remove("selected")
+        self.assertIsNone(self.router.get_override(123))
+
+    def test_request_limits_are_validated_before_provider_calls(self) -> None:
+        self.router.providers = [self.provider("alpha")]
+        for kwargs in ({"max_tokens": 0}, {"temperature": 2.1}, {"temperature": float("nan")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.router.ask("hello", **kwargs)
+        self.assertEqual(self.session.posts, [])
+
 
 if __name__ == "__main__":
     unittest.main()
