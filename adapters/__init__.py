@@ -2,6 +2,7 @@
 
 from .content import (
     extract_text_file,
+    extract_xlsx_text,
     html_to_text,
     inspect_zip_archive,
     read_zip_member,
@@ -44,6 +45,7 @@ __all__ = [
     "extract_docx_text",
     "extract_pdf_text",
     "extract_text_file",
+    "extract_xlsx_text",
     "format_json",
     "generate_password",
     "generate_qr_png",
