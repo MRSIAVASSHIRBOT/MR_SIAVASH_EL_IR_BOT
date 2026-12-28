@@ -56,7 +56,7 @@ def _validate_signature(content_type: str, data: bytes) -> None:
         if not check(data):
             raise AdapterError("File signature does not match the declared content type")
         return
-    if content_type in {"text/plain", "text/csv", "application/json"}:
+    if content_type in {"text/plain", "text/csv", "text/markdown", "application/json"}:
         try:
             data.decode("utf-8-sig")
         except UnicodeDecodeError:
