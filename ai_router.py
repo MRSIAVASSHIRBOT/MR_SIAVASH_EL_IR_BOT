@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from adapters.credentials import ProviderCredentialStore
+
 logger = logging.getLogger("airouter")
 
 _PROVIDER_KINDS = frozenset({"openai", "ollama", "pollinations", "huggingface"})
@@ -110,10 +112,12 @@ class AIRouter:
         config_path: str = "data/ai_providers.json",
         override_path: str = "data/ai_overrides.json",
         http_session: Any = None,
+        credential_store: Any = None,
     ):
         self.config_path = config_path
         self.override_path = override_path
         self.http = http_session or requests.Session()
+        self.credential_store = credential_store or ProviderCredentialStore()
         self.providers: list[Provider] = []
         self.overrides: dict[int, str] = {}
         self.stats = defaultdict(lambda: {"calls": 0, "success": 0, "fail": 0, "total_ms": 0, "last_error": ""})
@@ -131,8 +135,21 @@ class AIRouter:
                 entries = raw.get("providers", []) if isinstance(raw, dict) else []
                 for item in entries:
                     try:
-                        provider = validate_provider(Provider(**item))
+                        if not isinstance(item, dict):
+                            continue
+                        config = dict(item)
+                        legacy_key = config.pop("api_key", "")
+                        config.pop("api_key_configured", None)
+                        name = config.get("name", "")
+                        provider = validate_provider(
+                            Provider(**config, api_key=self._load_provider_credential(name))
+                        )
                         self.providers.append(provider)
+                        if legacy_key:
+                            logger.warning(
+                                "Ignoring legacy plaintext API key for provider %s; configure it again using the OS keyring or environment",
+                                provider.name,
+                            )
                     except (TypeError, ValueError) as error:
                         logger.warning("Skipping invalid provider configuration (%s)", type(error).__name__)
             except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError) as error:
@@ -153,8 +170,21 @@ class AIRouter:
             except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
                 logger.warning("Could not load provider overrides; starting without overrides")
 
+    def _load_provider_credential(self, provider_name: str) -> str:
+        env_name = f"AI_PROVIDER_{re.sub(r'[^A-Za-z0-9]', '_', provider_name).upper()}_API_KEY"
+        environment_key = os.environ.get(env_name, "")
+        if environment_key:
+            return environment_key
+        return self.credential_store.get(provider_name) or ""
+
     def _save(self) -> None:
-        payload = {"providers": [asdict(provider) for provider in self.providers]}
+        providers = []
+        for provider in self.providers:
+            item = asdict(provider)
+            item.pop("api_key", None)
+            item["api_key_configured"] = bool(provider.api_key)
+            providers.append(item)
+        payload = {"providers": providers}
         with open(self.config_path, "w", encoding="utf-8") as file:
             json.dump(payload, file, indent=2, ensure_ascii=False)
 
@@ -178,12 +208,34 @@ class AIRouter:
 
     def add(self, provider: Provider) -> None:
         validate_provider(provider)
+        environment_key = self._load_provider_credential(provider.name)
+        if provider.api_key and provider.api_key != environment_key:
+            self.credential_store.set(provider.name, provider.api_key)
         with self.lock:
             self.providers = [item for item in self.providers if item.name != provider.name]
+            if not provider.api_key:
+                provider.api_key = environment_key
             self.providers.append(provider)
             self._save()
 
+    def set_api_key(self, name: str, api_key: str) -> None:
+        provider = self.get(name)
+        if provider is None:
+            raise ValueError("provider does not exist")
+        self.credential_store.set(name, api_key)
+        provider.api_key = api_key
+        self._save()
+
+    def remove_api_key(self, name: str) -> None:
+        provider = self.get(name)
+        if provider is None:
+            raise ValueError("provider does not exist")
+        self.credential_store.delete(name)
+        provider.api_key = ""
+        self._save()
+
     def remove(self, name: str) -> None:
+        self.credential_store.delete(name)
         with self.lock:
             self.providers = [item for item in self.providers if item.name != name]
             self.overrides = {chat_id: selected for chat_id, selected in self.overrides.items() if selected != name}
