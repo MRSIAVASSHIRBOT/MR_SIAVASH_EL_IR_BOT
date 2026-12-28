@@ -3,7 +3,7 @@ name: tests
 on:
   workflow_dispatch:
   push:
-    branches: ["main", "feature/**"]
+    branches: ["main", "feature/**", "feat/**"]
     paths:
       - ".github/workflows/**"
       - "adapters/**"
@@ -112,7 +112,9 @@ jobs:
         if: hashFiles('requirements.txt') != ''
         run: |
           python -m pip install --upgrade pip pip-audit
-          # Temporary scoped exception: PyPI currently publishes Pillow 13.0.0; upstream marks 13.1.0 as patched, with its scheduled release on 2027-01-02. This code path does not use ImageMath.\n          pip-audit --ignore-vuln CVE-2026-137940 --requirement requirements.txt
+          # Temporary scoped exception: GHSA-rr9w-vmjp-9cg9 currently lists no patched Pillow version.
+          # This application does not call Pillow ImageMath; recheck and remove the exception after a fixed release is published.
+          pip-audit --ignore-vuln CVE-2026-137940 --requirement requirements.txt
 
 
   docker-build:
