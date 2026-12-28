@@ -5,8 +5,18 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
-from adapters.content import extract_text_file, html_to_text, inspect_zip_archive, read_zip_member
-from adapters.media import image_to_sticker_webp, ocr_image, synthesize_speech_gtts, transcribe_audio
+from adapters.content import (
+    extract_text_file,
+    html_to_text,
+    inspect_zip_archive,
+    read_zip_member,
+)
+from adapters.media import (
+    image_to_sticker_webp,
+    ocr_image,
+    synthesize_speech_gtts,
+    transcribe_audio,
+)
 from adapters.toolkit import AdapterError
 
 
