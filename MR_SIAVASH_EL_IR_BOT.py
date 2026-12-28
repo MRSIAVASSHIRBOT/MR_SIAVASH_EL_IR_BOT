@@ -175,11 +175,12 @@ def db_get(k, d=None):
 def db_del(k): db("DELETE FROM settings WHERE key=?", (k,))
 
 # ═══ AI HELPERS ═══
-def ai_ask(prompt, system=None, max_tokens=512, temp=0.7):
-    h = hashlib.sha256(f"{system}::{prompt}::{max_tokens}".encode()).hexdigest()
+def ai_ask(prompt, system=None, max_tokens=512, temp=0.7, chat_id=None):
+    cache_scope = f"{chat_id or 0}::{system}::{prompt}::{max_tokens}::{temp}"
+    h = hashlib.sha256(cache_scope.encode()).hexdigest()
     r = db1("SELECT response,created_at FROM ai_cache WHERE hash=?", (h,))
     if r and time.time() - r["created_at"] < 300: return r["response"]
-    txt, _ = AI.ask(prompt, system)
+    txt, _ = AI.ask(prompt, system, chat_id=chat_id, max_tokens=max_tokens, temperature=temp)
     if not txt: return None
     db("REPLACE INTO ai_cache(hash,response,created_at) VALUES (?,?,?)", (h, txt, time.time()))
     return txt
@@ -190,7 +191,7 @@ def ai_chat(uid, cid, text, max_tokens=350):
     base = db_get("ai_system_prompt", f"تو {OWNER} هستی، فارسی کوتاه و صمیمی. نقطه نذار، ✨ بذار. آخر پیام ✨")
     sys_p = base + (f"\n\nحافظه:\n{mem}" if mem else "")
     full = ("تاریخچه:\n" + "\n".join(f"{h['role']}: {h['content']}" for h in hist) + f"\n\nپیام: {text}") if hist else text
-    ans = ai_ask(full, system=sys_p, max_tokens=max_tokens, temp=0.85)
+    ans = ai_ask(full, system=sys_p, max_tokens=max_tokens, temp=0.85, chat_id=cid)
     if ans:
         db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "user", text[:4000], datetime.now().isoformat()))
         db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "assistant", ans[:4000], datetime.now().isoformat()))
