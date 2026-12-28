@@ -37,7 +37,7 @@ class ProviderCredentialStore:
             module = type(backend).__module__
             priority = float(getattr(backend, "priority", 0))
             return priority > 0 and module.startswith(_TRUSTED_BACKEND_PREFIXES)
-        except Exception:
+        except Exception:  # noqa: BLE001 - platform keyring backends expose different exceptions
             return False
 
     @staticmethod
@@ -66,7 +66,7 @@ class ProviderCredentialStore:
             self._keyring.set_password(self.SERVICE, account, secret)
             if self._keyring.get_password(self.SERVICE, account) != secret:
                 raise RuntimeError("OS credential store did not confirm the stored value")
-        except Exception as error:
+        except Exception:  # noqa: BLE001 - do not leak credential-store exception details
             raise RuntimeError("Could not save provider credential in the OS credential store") from None
 
     def delete(self, provider_name: str) -> None:
@@ -75,6 +75,6 @@ class ProviderCredentialStore:
             return
         try:
             self._keyring.delete_password(self.SERVICE, account)
-        except Exception:
+        except Exception:  # noqa: BLE001 - backend-specific missing-secret errors
             # Missing credentials are equivalent to an already-cleared state.
             return
