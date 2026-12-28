@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .artifact_store import EncryptedArtifactStore
 from .content import (
     extract_text_file,
     extract_xlsx_text,
@@ -83,10 +84,12 @@ class CapabilityRegistry:
         transcription_client: Any = None,
         tts_factory: Any = None,
         ai_router: Any = None,
+        artifact_store: EncryptedArtifactStore | None = None,
     ) -> None:
         self._transcription_client = transcription_client
         self._tts_factory = tts_factory
         self._ai_router = ai_router
+        self._artifact_store = artifact_store
         self._capabilities: dict[str, Capability] = {}
         self._register_builtins()
 
@@ -137,6 +140,25 @@ class CapabilityRegistry:
             self._synthesize,
             data_transfer=True,
         ))
+        if self._artifact_store is not None:
+            self._register(Capability(
+                "media.artifact.create",
+                "Encrypt and store a private owner/chat-scoped artifact",
+                frozenset({"media:write"}),
+                self._create_artifact,
+            ))
+            self._register(Capability(
+                "media.artifact.read",
+                "Read a private artifact only within its owner/chat scope",
+                frozenset({"media:read"}),
+                self._read_artifact,
+            ))
+            self._register(Capability(
+                "media.artifact.delete",
+                "Delete a private artifact within its owner/chat scope",
+                frozenset({"media:delete"}),
+                self._delete_artifact,
+            ))
         if self._ai_router is not None:
             self._register(Capability(
                 "ai.chat.complete",
@@ -156,6 +178,15 @@ class CapabilityRegistry:
     def _complete_ai(self, **arguments: Any) -> tuple[str | None, str | None]:
         return self._ai_router.ask(**arguments)
 
+    def _create_artifact(self, **arguments: Any) -> dict[str, Any]:
+        return self._artifact_store.create(**arguments)
+
+    def _read_artifact(self, **arguments: Any):
+        return self._artifact_store.get(**arguments)
+
+    def _delete_artifact(self, **arguments: Any) -> bool:
+        return self._artifact_store.delete(**arguments)
+
     def describe(self) -> list[dict[str, Any]]:
         return [
             {
@@ -174,6 +205,8 @@ class CapabilityRegistry:
         *,
         granted_scopes: set[str] | frozenset[str],
         consented_to_data_transfer: bool = False,
+        owner_user_id: int | None = None,
+        chat_id: int | None = None,
     ) -> Any:
         capability = self._capabilities.get(capability_id)
         if capability is None:
@@ -187,8 +220,19 @@ class CapabilityRegistry:
             raise AdapterError("Caller lacks the required capability scopes")
         if capability.data_transfer and consented_to_data_transfer is not True:
             raise AdapterError("Explicit consent is required before external data transfer")
+        call_arguments = dict(arguments)
+        if capability_id.startswith("media.artifact."):
+            if "owner_user_id" in call_arguments or "chat_id" in call_arguments:
+                raise AdapterError("Owner and chat scope must come from trusted runtime context")
+            if (
+                isinstance(owner_user_id, bool) or not isinstance(owner_user_id, int) or owner_user_id <= 0
+                or isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0
+            ):
+                raise AdapterError("Trusted owner and chat context are required for artifact operations")
+            call_arguments["owner_user_id"] = owner_user_id
+            call_arguments["chat_id"] = chat_id
         try:
-            return capability.handler(**arguments)
+            return capability.handler(**call_arguments)
         except AdapterError:
             raise
         except TypeError:
