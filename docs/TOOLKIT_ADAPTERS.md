@@ -52,6 +52,13 @@ Status: locally implemented and unit-tested adapters for consumption by the cano
 
 `adapters.registry.CapabilityRegistry` exposes a sorted capability description and an explicit `invoke` entry point. Every invocation requires a caller-supplied set of trusted scopes; remote data-transfer operations also require a separate `consented_to_data_transfer=True` flag. The optional AI completion capability is registered only when an AI Router is injected. The registry does not authenticate Telegram users, grant scopes, infer consent, or replace EL_AI policy/approval checks; the canonical runtime must supply scopes from its authenticated request context.
 
+
+## Versioned capability invocation contract
+
+The canonical EL_AI consumer can serialize a `capability-invocation.v1` request and receive a `capability-result.v1` response. The request contains a UUID request ID, capability ID, bounded arguments object, and the explicit external-data-transfer consent flag. It deliberately has no `granted_scopes` field: the consumer must derive scopes from authenticated server-side actor context and pass them to `CapabilityRegistry.invoke`. Never trust a client-supplied scope list or treat a request boolean as consent evidence without a preceding user-facing disclosure/opt-in step.
+
+Schemas: [invocation request](../contracts/capabilities/v1/invocation-request.schema.json) and [invocation response](../contracts/capabilities/v1/invocation-response.schema.json).
+
 ## Safety and integration requirements
 
 - The caller must authenticate Telegram actor and chat, apply owner/customer scopes, rate limits, quota, consent, audit, retention and deletion before exposing a function.
