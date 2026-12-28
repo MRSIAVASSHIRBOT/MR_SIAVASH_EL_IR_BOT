@@ -302,7 +302,7 @@ def extract_pdf_text(data: bytes, *, max_pages: int = MAX_PDF_PAGES) -> str:
         return "\n".join(parts)
     except AdapterError:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 - pypdf parser exceptions vary across supported releases
         raise AdapterError("PDF is malformed or text extraction failed") from None
 
 
