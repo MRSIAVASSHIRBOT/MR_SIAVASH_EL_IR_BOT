@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """Multi-provider AI routing with validation, safe exports and per-request settings."""
 
 from __future__ import annotations
@@ -50,7 +49,7 @@ class Provider:
 def validate_provider(provider: Provider) -> Provider:
     """Validate a provider before it can be persisted or used for outbound calls."""
     if not isinstance(provider, Provider):
-        raise ValueError("provider must be a Provider instance")
+        raise TypeError("provider must be a Provider instance")
     if not isinstance(provider.name, str) or not _NAME_RE.fullmatch(provider.name):
         raise ValueError("provider name must be 1-64 safe characters")
     if provider.kind not in _PROVIDER_KINDS:
@@ -68,18 +67,20 @@ def validate_provider(provider: Provider) -> Provider:
     if parsed.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("unencrypted HTTP is allowed only for loopback providers")
     if not isinstance(provider.api_key, str) or len(provider.api_key) > 4096:
-        raise ValueError("provider API key is invalid")
+        raise TypeError("provider API key must be a string")
     if not isinstance(provider.enabled, bool):
-        raise ValueError("provider enabled flag must be boolean")
+        raise TypeError("provider enabled flag must be boolean")
     for field_name, value, low, high in (
         ("priority", provider.priority, 0, 1000),
         ("timeout", provider.timeout, 1, 120),
         ("max_tokens", provider.max_tokens, 1, 32768),
     ):
-        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{field_name} must be an integer")
+        if not low <= value <= high:
             raise ValueError(f"{field_name} must be between {low} and {high}")
     if isinstance(provider.temperature, bool) or not isinstance(provider.temperature, (int, float)):
-        raise ValueError("temperature must be between 0 and 2")
+        raise TypeError("temperature must be numeric")
     if not math.isfinite(float(provider.temperature)) or not 0 <= provider.temperature <= 2:
         raise ValueError("temperature must be between 0 and 2")
     if not isinstance(provider.extra_headers, dict) or len(provider.extra_headers) > 32:
@@ -417,7 +418,7 @@ class AIRouter:
                         self.history.append({"from": last_fail, "to": provider.name, "reason": "fallback", "ts": time.time()})
                     return output.strip(), provider.name
                 raise ValueError("provider returned an empty response")
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - adapters wrap provider-specific request failures
                 elapsed = int((time.time() - started) * 1000)
                 stats = self.stats[provider.name]
                 stats["calls"] += 1
@@ -440,7 +441,7 @@ class AIRouter:
             elapsed = int((time.time() - started) * 1000)
             self.health[provider.name] = {"ok": True, "last_try": time.time()}
             return True, f"{elapsed}ms | {(output or '')[:60]}"
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - provider SDK exceptions vary by client
             self.health[provider.name] = {"ok": False, "last_try": time.time(), "error": type(error).__name__}
             return False, type(error).__name__
 
