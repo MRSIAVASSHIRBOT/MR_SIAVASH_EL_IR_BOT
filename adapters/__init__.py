@@ -15,6 +15,7 @@ from .media import (
     transcribe_audio,
     validate_attachment_ref,
 )
+from .telegram_business import normalize_business_connection, normalize_business_message
 from .toolkit import (
     AdapterError,
     base64_decode,
@@ -37,7 +38,11 @@ from .toolkit import (
 
 __all__ = [
     "AdapterError",
+    "Capability",
+    "CapabilityRegistry",
     "ProviderCredentialStore",
+    "normalize_business_connection",
+    "normalize_business_message",
     "base64_decode",
     "base64_encode",
     "convert_units",
@@ -65,3 +70,5 @@ __all__ = [
     "validate_attachment_ref",
     "validate_authorized_domain",
 ]
+
+from .registry import Capability, CapabilityRegistry
