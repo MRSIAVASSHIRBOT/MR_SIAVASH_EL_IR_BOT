@@ -14,6 +14,7 @@ Status: locally implemented and unit-tested adapters for consumption by the cano
 
 ### Documents and archives
 - TXT, Markdown, HTML, JSON and CSV extraction from caller-provided UTF-8 bytes.
+- XLSX extraction through `openpyxl` in read-only/data-only mode; formulas are not executed, macro-enabled workbooks are rejected, and sheet/row/column/cell/expanded-archive limits are enforced.
 - HTML visible-text extraction excludes script, style, SVG, iframe, object and template content.
 - PDF extraction through `pypdf`: rejects encrypted PDFs and bounds bytes, pages and returned text.
 - DOCX text extraction: ZIP entry count, expansion size and XML size are bounded.
@@ -45,6 +46,11 @@ Status: locally implemented and unit-tested adapters for consumption by the cano
 - The media attachment validator accepts an opaque private `artifact_ref`, media kind, allowlisted MIME, byte count, SHA-256 and owner/chat scope.
 - Raw Telegram `file_id`, public object URLs and filesystem paths are not accepted as attachment references.
 - The JSON schema defines the interface only. An authenticated private object store, time-limited retrieval grants, deletion lifecycle, and EL_AI consumer still need to be implemented and integration-tested in the canonical runtime.
+
+
+## Capability registry
+
+`adapters.registry.CapabilityRegistry` exposes a sorted capability description and an explicit `invoke` entry point. Every invocation requires a caller-supplied set of trusted scopes; remote data-transfer operations also require a separate `consented_to_data_transfer=True` flag. The optional AI completion capability is registered only when an AI Router is injected. The registry does not authenticate Telegram users, grant scopes, infer consent, or replace EL_AI policy/approval checks; the canonical runtime must supply scopes from its authenticated request context.
 
 ## Safety and integration requirements
 
