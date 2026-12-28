@@ -25,7 +25,7 @@ This matrix is evidence-based. “Implemented” means a reusable adapter or con
 | AI provider secret handling | Implemented | OS Keyring or environment variables only; JSON config/export omits key values. |
 | Capability registry | Implemented | Named adapter dispatch, caller-provided scope checks, and explicit consent gate for external data transfer; it does not authenticate callers. |
 | Telegram Business | Adapter and schema implemented | Owner-bound connection hash, distinct customer actor, private-chat allowlist, text-only; no live update ingress/reply. |
-| Media intake | Contract/validator implemented | Opaque artifact reference validation only; no private object store, Telegram download or end-to-end transport. |
+| Media intake | Local encrypted backend and contract implemented | AES-256-GCM local storage, owner/chat scoped reads/deletes, TTL and signature checks are unit-tested; production R2/private grants, Telegram retrieval and end-to-end transport remain pending. |
 
 ## Still pending before user-facing completion
 
@@ -34,7 +34,7 @@ This matrix is evidence-based. “Implemented” means a reusable adapter or con
 | Canonical catalogue parity | Reconcile every non-alias item in the 58-requested / 56-canonical EL_AI catalogue against the current canonical implementation and adapter consumer. The EL_AI repository/catalogue could not be fetched in this work session, so no complete 58-item acceptance claim is made. |
 | Runtime registration | Add imports, dependency wiring, actor/chat authorization, command/menu callbacks, quotas, audit and cancellation in the canonical EL_AI repository. |
 | Telegram Business end-to-end | EL_AI must consume the versioned envelope, preserve customer-scoped context, and reply via the correct authorized Business connection. Isolated consenting test-account round-trip remains required. |
-| Private media service | Provision an authenticated private object store, upload and size/signature validation, short-lived retrieval grant, idempotency, expiry, cancellation and deletion; then integrate EL_AI and test synthetic media. |
+| Private media service | Local encrypted artifact backend is implemented for isolated tests. Provision an authenticated production object store, short-lived retrieval grants, idempotency, cancellation and deletion; then integrate EL_AI and test synthetic media. |
 | Provider-backed capabilities | Live translation, image generation, weather, prices, search and other real-time integrations require explicit provider credentials, API contracts, quotas, consent and provider-side tests. No fake/mock response is described as production-ready. |
 | Rich media | Background removal, audio/video transcoding and advanced media pipelines need reviewed runtime binaries/models, resource limits and format-compatibility tests. |
 | Legacy personal-account engine | Keep `self_core.py` separate until provenance, session handling, consent, authorization, event lifecycle, cooldown and cancellation have dedicated parity/security tests. Do not activate unreviewed account automation. |
