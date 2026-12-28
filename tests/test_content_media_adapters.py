@@ -16,6 +16,7 @@ from adapters.media import (
     ocr_image,
     synthesize_speech_gtts,
     transcribe_audio,
+    validate_attachment_ref,
 )
 from adapters.toolkit import AdapterError
 
@@ -103,6 +104,42 @@ class MediaAdapterTests(unittest.TestCase):
         self.assertEqual(transcriptions.kwargs["model"], "whisper-large-v3")
         with self.assertRaises(AdapterError):
             transcribe_audio(b"audio", filename="../../secret.ogg", client=Client())
+
+    def test_attachment_ref_requires_private_opaque_reference_and_valid_mime(self) -> None:
+        reference = {
+            "contract_version": "media-attachment-ref.v1",
+            "artifact_ref": "OpaqueArtifactRef_123456",
+            "media_kind": "photo",
+            "content_type": "image/png",
+            "size_bytes": 2048,
+            "sha256": "a" * 64,
+            "owner_user_id": 123456789,
+            "chat_id": 123456789,
+            "width": 100,
+            "height": 200,
+        }
+        self.assertEqual(validate_attachment_ref(reference), reference)
+
+    def test_attachment_ref_rejects_raw_ids_paths_and_mime_mismatch(self) -> None:
+        base = {
+            "contract_version": "media-attachment-ref.v1",
+            "artifact_ref": "OpaqueArtifactRef_123456",
+            "media_kind": "photo",
+            "content_type": "image/png",
+            "size_bytes": 2048,
+            "sha256": "b" * 64,
+            "owner_user_id": 123456789,
+            "chat_id": 123456789,
+        }
+        for change in (
+            {"file_id": "raw-telegram-file-id"},
+            {"file_name": "../secret.txt"},
+            {"content_type": "application/x-msdownload"},
+            {"size_bytes": 25 * 1024 * 1024},
+            {"artifact_ref": "short"},
+        ):
+            with self.subTest(change=change), self.assertRaises(AdapterError):
+                validate_attachment_ref({**base, **change})
 
     def test_gtts_adapter_supports_injected_engine(self) -> None:
         class Engine:
