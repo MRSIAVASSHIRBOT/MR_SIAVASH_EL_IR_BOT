@@ -14,7 +14,6 @@ from .media import (
     transcribe_audio,
     validate_attachment_ref,
 )
-
 from .toolkit import (
     AdapterError,
     base64_decode,
