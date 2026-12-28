@@ -105,7 +105,7 @@ def inspect_zip_archive(data: bytes) -> list[dict[str, int | str | bool]]:
             output = []
             for item in entries:
                 name = item.filename
-                trimmed_name = name[:-1] if name.endswith("/") else name
+                trimmed_name = name.removesuffix("/")
                 raw_parts = trimmed_name.split("/")
                 path = PurePosixPath(name)
                 if (
