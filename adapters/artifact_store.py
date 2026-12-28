@@ -237,9 +237,9 @@ class EncryptedArtifactStore:
                         (created_at,),
                     ).fetchone()
                     if count >= self.max_artifacts:
-                        raise AdapterError("Private artifact store has reached its object-count limit")
+                        raise AdapterError("Private artifact storage capacity reached: object-count limit")
                     if stored_bytes + len(data) > self.max_total_bytes:
-                        raise AdapterError("Private artifact store has reached its total byte limit")
+                        raise AdapterError("Private artifact storage capacity reached: total byte limit")
                     with tempfile.NamedTemporaryFile(
                         mode="wb",
                         dir=self.root_dir,
