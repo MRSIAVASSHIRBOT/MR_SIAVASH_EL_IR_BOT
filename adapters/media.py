@@ -14,6 +14,8 @@ _ALLOWED_ATTACHMENT_MIME = {
     "document": {
         "application/pdf", "application/json", "application/zip", "text/plain", "text/csv",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "text/markdown",
     },
     "audio": {"audio/mpeg", "audio/ogg", "audio/wav", "audio/mp4", "audio/flac", "audio/webm"},
     "voice": {"audio/ogg", "audio/opus", "audio/webm"},
