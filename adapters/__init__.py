@@ -15,6 +15,7 @@ from .media import (
     transcribe_audio,
     validate_attachment_ref,
 )
+from .registry import Capability, CapabilityRegistry
 from .telegram_business import normalize_business_connection, normalize_business_message
 from .toolkit import (
     AdapterError,
@@ -41,8 +42,6 @@ __all__ = [
     "Capability",
     "CapabilityRegistry",
     "ProviderCredentialStore",
-    "normalize_business_connection",
-    "normalize_business_message",
     "base64_decode",
     "base64_encode",
     "convert_units",
@@ -59,6 +58,8 @@ __all__ = [
     "image_info",
     "image_to_sticker_webp",
     "inspect_zip_archive",
+    "normalize_business_connection",
+    "normalize_business_message",
     "ocr_image",
     "read_zip_member",
     "resize_image",
@@ -70,5 +71,3 @@ __all__ = [
     "validate_attachment_ref",
     "validate_authorized_domain",
 ]
-
-from .registry import Capability, CapabilityRegistry
