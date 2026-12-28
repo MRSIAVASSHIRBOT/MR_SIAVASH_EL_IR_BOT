@@ -79,6 +79,7 @@ class EncryptedArtifactStore:
         *,
         ttl_seconds: int = 86_400,
         max_artifacts: int = 1_000,
+        max_total_bytes: int = 256 * 1024 * 1024,
         clock=time.time,
     ) -> None:
         if not isinstance(encryption_key, bytes) or len(encryption_key) != 32:
@@ -87,6 +88,8 @@ class EncryptedArtifactStore:
             raise ValueError("Artifact TTL must be between 60 seconds and 30 days")
         if isinstance(max_artifacts, bool) or not isinstance(max_artifacts, int) or not 1 <= max_artifacts <= 100_000:
             raise ValueError("Artifact count limit must be between 1 and 100000")
+        if isinstance(max_total_bytes, bool) or not isinstance(max_total_bytes, int) or not MAX_ARTIFACT_BYTES <= max_total_bytes <= 10 * 1024 * 1024 * 1024:
+            raise ValueError("Artifact total byte limit must be between 20 MiB and 10 GiB")
         self.root_dir = Path(root_dir).expanduser().resolve()
         self.database_path = Path(database_path).expanduser().resolve()
         self.root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -98,6 +101,7 @@ class EncryptedArtifactStore:
         self._aesgcm = AESGCM(encryption_key)
         self.ttl_seconds = ttl_seconds
         self.max_artifacts = max_artifacts
+        self.max_total_bytes = max_total_bytes
         self._clock = clock
         self._lock = threading.RLock()
         with self._connection() as connection:
@@ -227,12 +231,15 @@ class EncryptedArtifactStore:
             try:
                 with self._connect() as connection:
                     connection.execute("BEGIN IMMEDIATE")
-                    count = connection.execute(
-                        "SELECT COUNT(*) FROM private_artifacts WHERE expires_at > ?",
+                    count, stored_bytes = connection.execute(
+                        "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) "
+                        "FROM private_artifacts WHERE expires_at > ?",
                         (created_at,),
-                    ).fetchone()[0]
+                    ).fetchone()
                     if count >= self.max_artifacts:
-                        raise AdapterError("Private artifact store is at capacity")
+                        raise AdapterError("Private artifact store has reached its object-count limit")
+                    if stored_bytes + len(data) > self.max_total_bytes:
+                        raise AdapterError("Private artifact store has reached its total byte limit")
                     with tempfile.NamedTemporaryFile(
                         mode="wb",
                         dir=self.root_dir,
