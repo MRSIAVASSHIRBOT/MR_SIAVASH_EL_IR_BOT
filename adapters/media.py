@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import re
 
-from .toolkit import AdapterError, _open_bounded_image, _image_module
+from .toolkit import AdapterError, MAX_FILE_BYTES, _image_module, _open_bounded_image
 
 
 def image_to_sticker_webp(data: bytes, *, max_dimension: int = 512, quality: int = 90) -> bytes:
@@ -80,7 +80,7 @@ def transcribe_audio(
             file=(filename, data), model=model, language=language, prompt=prompt,
         )
         result = response.text
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - optional external SDK errors differ by provider
         raise AdapterError(f"Audio transcription failed ({type(error).__name__})") from None
     if not isinstance(result, str):
         raise AdapterError("Transcription provider returned an invalid response")
