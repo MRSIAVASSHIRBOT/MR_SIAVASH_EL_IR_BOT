@@ -360,6 +360,26 @@ class AIRouterBaselineTests(unittest.TestCase):
         self.assertEqual(self.router.get("secure").api_key, "")
         self.assertIsNone(self.credentials.get("secure"))
 
+    def test_update_provider_validates_and_preserves_existing_secret(self) -> None:
+        provider = self.provider("mutable")
+        self.router.add(provider)
+        original_secret = provider.api_key
+        provider.model = "updated-model"
+        self.router.update_provider(provider)
+        self.assertEqual(self.router.get("mutable").model, "updated-model")
+        self.assertEqual(self.router.get("mutable").api_key, original_secret)
+        self.assertEqual(self.credentials.get("mutable"), original_secret)
+
+    def test_update_provider_refuses_unknown_provider_and_invalid_url(self) -> None:
+        with self.assertRaises(ValueError):
+            self.router.update_provider(self.provider("missing"))
+        provider = self.provider("mutable")
+        self.router.add(provider)
+        provider.base_url = "http://remote.example/v1"
+        with self.assertRaises(ValueError):
+            self.router.update_provider(provider)
+
+
 
 if __name__ == "__main__":
     unittest.main()
