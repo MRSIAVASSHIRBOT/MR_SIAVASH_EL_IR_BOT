@@ -347,9 +347,10 @@ def validate_authorized_domain(target: str, allowed_domains: list[str] | tuple[s
         raise AdapterError("Provide a hostname only, without URL, port, or credentials")
     try:
         ipaddress.ip_address(candidate)
-        raise AdapterError("IP literals are not accepted by the domain allowlist")
     except ValueError:
         pass
+    else:
+        raise AdapterError("IP literals are not accepted by the domain allowlist")
     try:
         candidate = candidate.encode("idna").decode("ascii")
     except UnicodeError:
@@ -369,9 +370,10 @@ def validate_authorized_domain(target: str, allowed_domains: list[str] | tuple[s
             continue
         try:
             ipaddress.ip_address(domain)
-            continue
         except ValueError:
             pass
+        else:
+            continue
         try:
             ascii_domain = domain.encode("idna").decode("ascii")
             domain_labels = ascii_domain.split(".")
