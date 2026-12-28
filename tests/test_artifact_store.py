@@ -85,6 +85,32 @@ class EncryptedArtifactStoreTests(unittest.TestCase):
         self.assertTrue(self.store.delete(refs[0]["artifact_ref"], owner_user_id=1, chat_id=1))
         self.assertFalse(self.store.delete(refs[0]["artifact_ref"], owner_user_id=1, chat_id=1))
 
+    def test_total_storage_byte_quota_is_enforced(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = EncryptedArtifactStore(
+                root / "artifacts",
+                root / "metadata.sqlite3",
+                b"q" * 32,
+                max_total_bytes=20 * 1024 * 1024,
+            )
+            data = b"\x89PNG\r\n\x1a\n" + b"x" * (11 * 1024 * 1024)
+            store.create(
+                owner_user_id=1,
+                chat_id=1,
+                media_kind="photo",
+                content_type="image/png",
+                data=data,
+            )
+            with self.assertRaisesRegex(AdapterError, "total byte limit"):
+                store.create(
+                    owner_user_id=1,
+                    chat_id=1,
+                    media_kind="photo",
+                    content_type="image/png",
+                    data=data,
+                )
+
     def test_ciphertext_tampering_is_rejected(self) -> None:
         reference = self.store.create(
             owner_user_id=1, chat_id=2, media_kind="photo",
