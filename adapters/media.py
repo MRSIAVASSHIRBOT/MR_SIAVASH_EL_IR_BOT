@@ -8,10 +8,6 @@ import re
 
 from .toolkit import MAX_FILE_BYTES, AdapterError, _image_module, _open_bounded_image
 
-
-
-
-
 _ALLOWED_ATTACHMENT_MIME = {
     "photo": {"image/jpeg", "image/png", "image/webp"},
     "video": {"video/mp4", "video/webm"},
