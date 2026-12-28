@@ -303,8 +303,6 @@ class AIRouterBaselineTests(unittest.TestCase):
         self.assertEqual(self.router.get("configured").api_key, local.api_key)
 
     def test_legacy_plaintext_provider_key_is_scrubbed_from_json_without_migration(self) -> None:
-        import os
-
         with open(self.router.config_path, encoding="utf-8") as file:
             config = json.load(file)
         custom = self.provider("legacy-provider")
