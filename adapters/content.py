@@ -165,7 +165,7 @@ def extract_xlsx_text(
                     total_chars += len(line) + 1
                     if total_chars > MAX_EXTRACTED_CHARS:
                         raise AdapterError("Extracted workbook text exceeds the configured limit")
-        return "\\n".join(output)
+        return "\n".join(output)
     except AdapterError:
         raise
     except Exception:  # noqa: BLE001 - openpyxl parsing errors differ across versions
