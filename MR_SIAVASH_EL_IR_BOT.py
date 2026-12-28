@@ -806,10 +806,10 @@ def cb_ai_test(call):
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:toggle:"))
 def cb_ai_tog(call):
-    p = AI.get(call.data[10:])
+    name = call.data[10:]
+    p = AI.get(name)
     if p:
-        p.enabled = not p.enabled
-        AI.update_provider(p)
+        AI.update_provider_settings(name, enabled=not p.enabled)
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:up:") or c.data.startswith("ai:dn:"))
@@ -820,9 +820,9 @@ def cb_ai_ord(call):
     if index is not None:
         swap_index = index - 1 if up else index + 1
         if 0 <= swap_index < len(ordered):
-            ordered[index].priority, ordered[swap_index].priority = ordered[swap_index].priority, ordered[index].priority
-            AI.update_provider(ordered[index])
-            AI.update_provider(ordered[swap_index])
+            first, second = ordered[index], ordered[swap_index]
+            AI.update_provider_settings(first.name, priority=second.priority)
+            AI.update_provider_settings(second.name, priority=first.priority)
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:del:"))
@@ -944,12 +944,10 @@ def _wz_key(m):
         )
 
 def _setm(m, n):
-    p = AI.get(n)
-    if not p or not m.text:
+    if not AI.get(n) or not m.text:
         return
     try:
-        p.model = m.text.strip()
-        AI.update_provider(p)
+        AI.update_provider_settings(n, model=m.text.strip())
         bot.reply_to(m, "✅ مدل ذخیره شد")
     except (TypeError, ValueError):
         bot.reply_to(m, "❌ نام مدل نامعتبر است")
