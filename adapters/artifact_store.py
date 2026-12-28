@@ -88,14 +88,22 @@ class EncryptedArtifactStore:
             raise ValueError("Artifact count limit must be between 1 and 100000")
         self.root_dir = Path(root_dir).expanduser().resolve()
         self.database_path = Path(database_path).expanduser().resolve()
-        self.root_dir.mkdir(parents=True, exist_ok=True)
+        self.root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.root_dir, 0o700)
+        except OSError:
+            raise RuntimeError("Could not restrict artifact storage directory permissions") from None
         self._aesgcm = AESGCM(encryption_key)
         self.ttl_seconds = ttl_seconds
         self.max_artifacts = max_artifacts
         self._clock = clock
         self._lock = threading.RLock()
         with self._connect() as connection:
+            try:
+                os.chmod(self.database_path, 0o600)
+            except OSError:
+                raise RuntimeError("Could not restrict artifact metadata database permissions") from None
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute(
                 """
