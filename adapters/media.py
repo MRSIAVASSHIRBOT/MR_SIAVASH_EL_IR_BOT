@@ -6,7 +6,7 @@ import io
 import math
 import re
 
-from .toolkit import AdapterError, MAX_FILE_BYTES, _image_module, _open_bounded_image
+from .toolkit import MAX_FILE_BYTES, AdapterError, _image_module, _open_bounded_image
 
 
 
@@ -190,7 +190,7 @@ def synthesize_speech_gtts(
         engine = tts_factory(text=text, lang=language, slow=slow)
         engine.write_to_fp(output)
         value = output.getvalue()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - gTTS backend errors vary by release
         raise AdapterError(f"Speech synthesis failed ({type(error).__name__})") from None
     if not value or len(value) > MAX_FILE_BYTES:
         raise AdapterError("Speech synthesis returned empty or oversized audio")
