@@ -807,16 +807,22 @@ def cb_ai_test(call):
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:toggle:"))
 def cb_ai_tog(call):
     p = AI.get(call.data[10:])
-    if p: p.enabled = not p.enabled; AI._save()
+    if p:
+        p.enabled = not p.enabled
+        AI.update_provider(p)
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:up:") or c.data.startswith("ai:dn:"))
 def cb_ai_ord(call):
     up = call.data.startswith("ai:up:"); name = call.data.split(":",2)[2]
-    o = AI.all_sorted(); i = next((x for x,p in enumerate(o) if p.name==name), None)
-    if i is not None:
-        s = i-1 if up else i+1
-        if 0<=s<len(o): o[i].priority, o[s].priority = o[s].priority, o[i].priority; AI._save()
+    ordered = AI.all_sorted()
+    index = next((position for position, provider in enumerate(ordered) if provider.name == name), None)
+    if index is not None:
+        swap_index = index - 1 if up else index + 1
+        if 0 <= swap_index < len(ordered):
+            ordered[index].priority, ordered[swap_index].priority = ordered[swap_index].priority, ordered[index].priority
+            AI.update_provider(ordered[index])
+            AI.update_provider(ordered[swap_index])
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:del:"))
@@ -939,7 +945,14 @@ def _wz_key(m):
 
 def _setm(m, n):
     p = AI.get(n)
-    if p and m.text: p.model = m.text.strip(); AI._save(); bot.reply_to(m, "✅")
+    if not p or not m.text:
+        return
+    try:
+        p.model = m.text.strip()
+        AI.update_provider(p)
+        bot.reply_to(m, "✅ مدل ذخیره شد")
+    except (TypeError, ValueError):
+        bot.reply_to(m, "❌ نام مدل نامعتبر است")
 def _setk(m, n):
     p = AI.get(n)
     result = "❌ ذخیره امن انجام نشد؛ Keyring معتبر سیستم‌عامل در دسترس نیست"
