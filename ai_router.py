@@ -225,6 +225,19 @@ class AIRouter:
             self.providers.append(provider)
             self._save()
 
+    def update_provider(self, provider: Provider) -> None:
+        """Validate and persist non-secret provider settings without rewriting credentials."""
+        validate_provider(provider)
+        with self.lock:
+            for index, existing in enumerate(self.providers):
+                if existing.name == provider.name:
+                    if not provider.api_key:
+                        provider.api_key = existing.api_key
+                    self.providers[index] = provider
+                    self._save()
+                    return
+            raise ValueError("provider does not exist")
+
     def set_api_key(self, name: str, api_key: str) -> None:
         provider = self.get(name)
         if provider is None:
