@@ -3,9 +3,87 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 
 from .toolkit import AdapterError, MAX_FILE_BYTES, _image_module, _open_bounded_image
+
+
+
+
+
+_ALLOWED_ATTACHMENT_MIME = {
+    "photo": {"image/jpeg", "image/png", "image/webp"},
+    "video": {"video/mp4", "video/webm"},
+    "document": {
+        "application/pdf", "application/json", "application/zip", "text/plain", "text/csv",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    },
+    "audio": {"audio/mpeg", "audio/ogg", "audio/wav", "audio/mp4", "audio/flac", "audio/webm"},
+    "voice": {"audio/ogg", "audio/opus", "audio/webm"},
+    "animation": {"image/gif", "video/mp4"},
+    "sticker": {"image/webp", "video/webm"},
+}
+
+
+def validate_attachment_ref(value: dict) -> dict:
+    """Validate a private artifact reference; raw Telegram file IDs are never accepted."""
+    if not isinstance(value, dict):
+        raise AdapterError("Attachment reference must be an object")
+    allowed_fields = {
+        "contract_version", "artifact_ref", "media_kind", "content_type",
+        "size_bytes", "sha256", "owner_user_id", "chat_id", "file_name",
+        "width", "height", "duration_seconds",
+    }
+    if set(value) - allowed_fields:
+        raise AdapterError("Attachment reference contains unsupported fields")
+    required = {
+        "contract_version", "artifact_ref", "media_kind", "content_type",
+        "size_bytes", "sha256", "owner_user_id", "chat_id",
+    }
+    if not required.issubset(value):
+        raise AdapterError("Attachment reference is missing required fields")
+    if value["contract_version"] != "media-attachment-ref.v1":
+        raise AdapterError("Unsupported media attachment contract version")
+    artifact_ref = value["artifact_ref"]
+    if not isinstance(artifact_ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", artifact_ref):
+        raise AdapterError("Artifact reference must be an opaque private identifier")
+    kind = value["media_kind"]
+    content_type = value["content_type"]
+    if not isinstance(kind, str) or kind not in _ALLOWED_ATTACHMENT_MIME:
+        raise AdapterError("Unsupported media kind")
+    if not isinstance(content_type, str) or content_type.lower() not in _ALLOWED_ATTACHMENT_MIME[kind]:
+        raise AdapterError("Media kind and content type are incompatible")
+    size = value["size_bytes"]
+    if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 20 * 1024 * 1024:
+        raise AdapterError("Attachment size must be between 1 byte and 20 MiB")
+    digest = value["sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise AdapterError("Attachment SHA-256 digest is invalid")
+    for field in ("owner_user_id", "chat_id"):
+        if isinstance(value[field], bool) or not isinstance(value[field], int) or value[field] <= 0:
+            raise AdapterError(f"{field} must be a positive integer")
+    filename = value.get("file_name")
+    if filename is not None and (
+        not isinstance(filename, str) or not filename or len(filename) > 255
+        or "/" in filename or "\\\\" in filename or filename in {".", ".."}
+    ):
+        raise AdapterError("Attachment filename must be a plain name")
+    width, height = value.get("width"), value.get("height")
+    if (width is None) != (height is None):
+        raise AdapterError("Image width and height must be provided together")
+    if width is not None:
+        if any(isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 8192 for item in (width, height)):
+            raise AdapterError("Attachment dimensions are invalid")
+        if width * height > 25_000_000:
+            raise AdapterError("Attachment dimensions exceed the 25-megapixel limit")
+    duration = value.get("duration_seconds")
+    if duration is not None and (
+        isinstance(duration, bool) or not isinstance(duration, (int, float))
+        or not math.isfinite(float(duration)) or not 0 <= duration <= 1800
+    ):
+        raise AdapterError("Attachment duration is invalid")
+    return {key: value[key] for key in value}
 
 
 def image_to_sticker_webp(data: bytes, *, max_dimension: int = 512, quality: int = 90) -> bytes:
