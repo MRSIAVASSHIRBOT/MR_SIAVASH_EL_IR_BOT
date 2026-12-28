@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from adapters.content import (
     extract_text_file,
+    extract_xlsx_text,
     html_to_text,
     inspect_zip_archive,
     read_zip_member,
@@ -19,6 +20,42 @@ from adapters.media import (
     validate_attachment_ref,
 )
 from adapters.toolkit import AdapterError
+
+
+class XlsxAdapterTests(unittest.TestCase):
+    def test_extracts_values_from_xlsx_without_running_formulas(self) -> None:
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Orders"
+        sheet.append(["Product", "Quantity"])
+        sheet.append(["Notebook", 3])
+        sheet["C2"] = "=1+1"
+        output = io.BytesIO()
+        workbook.save(output)
+        workbook.close()
+
+        result = extract_xlsx_text(output.getvalue())
+        self.assertIn("[Orders]", result)
+        self.assertIn("Product | Quantity", result)
+        self.assertIn("Notebook | 3", result)
+        # data_only mode does not execute spreadsheet formulas.
+        self.assertNotIn("=1+1", result)
+
+    def test_xlsx_limits_and_non_xlsx_input_are_rejected(self) -> None:
+        with self.assertRaises(AdapterError):
+            extract_xlsx_text(b"not an xlsx")
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        for index in range(3):
+            workbook.active.cell(row=index + 1, column=1, value=str(index))
+        output = io.BytesIO()
+        workbook.save(output)
+        workbook.close()
+        with self.assertRaisesRegex(AdapterError, "row limit"):
+            extract_xlsx_text(output.getvalue(), max_rows=2)
 
 
 class ContentAdapterTests(unittest.TestCase):
