@@ -69,6 +69,14 @@ def _load_cfg():
 
 CFG = _load_cfg()
 def cfg(k, d=None): return CFG.get(k, d)
+
+# Provider secrets from the local SIA.env config are exposed to the Router
+# through process memory only; they are never written back to provider JSON.
+for _provider_key in ("GROQ_API_KEY", "OPENROUTER_API_KEY", "TOGETHER_API_KEY", "HUGGINGFACE_API_KEY"):
+    _configured_secret = CFG.get(_provider_key)
+    if isinstance(_configured_secret, str) and _configured_secret:
+        os.environ.setdefault(_provider_key, _configured_secret)
+
 def cfg_int(k, d=0):
     try: return int(CFG.get(k, d))
     except: return d
@@ -917,8 +925,17 @@ def _wz_key(m):
     try: bot.delete_message(m.chat.id, m.message_id)
     except: pass
     if d:
-        AI.add(Provider(name=d["name"], kind=d["kind"], base_url=d["url"], model=d["model"], api_key=k, priority=50))
-        bot.reply_to(m, f"✅ `{d['name']}` اضافه شد", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏠 AI", callback_data="ai:home")))
+        try:
+            AI.add(Provider(name=d["name"], kind=d["kind"], base_url=d["url"], model=d["model"], api_key=k, priority=50))
+        except (RuntimeError, ValueError):
+            bot.send_message(m.chat.id, "❌ ذخیره امن کلید ممکن نیست؛ یک Keyring معتبر یا متغیر محیطی Provider تنظیم کن")
+            return
+        bot.send_message(
+            m.chat.id,
+            f"✅ `{d['name']}` اضافه شد",
+            reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏠 AI", callback_data="ai:home")),
+            parse_mode="Markdown",
+        )
 
 def _setm(m, n):
     p = AI.get(n)
