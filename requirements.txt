@@ -22,3 +22,4 @@ gTTS>=2.5.4
 
 # OS-backed credential storage
 keyring>=25.7.0,<27
+cryptography>=44.0.0
