@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
-from .content import extract_text_file, extract_xlsx_text, inspect_zip_archive, read_zip_member
+from .content import (
+    extract_text_file,
+    extract_xlsx_text,
+    inspect_zip_archive,
+    read_zip_member,
+)
 from .media import (
     image_info,
     image_to_sticker_webp,
