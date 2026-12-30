@@ -117,7 +117,7 @@ Use:
 - `contracts/telegram-business/v1/business-message.schema.json`
 - `contracts/media/v1/attachment-ref.schema.json`
 
-The invocation request intentionally contains no client-supplied scope list. Use a UUID request ID, idempotency at the canonical runtime boundary, bounded argument objects, and a response that uses a stable error code. Do not log prompt text, audio bytes, file metadata, credentials, raw connection IDs or private artifact content.
+The invocation request intentionally contains no client-supplied scope list. Use a UUID request ID, idempotency at the canonical runtime boundary, bounded argument objects (the registry enforces generic limits of 64 top-level keys, 64 keys per nested object, 16 levels, 10,000 visited items, 1 MiB aggregate UTF-8 strings and 20 MiB aggregate binary values), and a response that uses a stable error code. Do not log prompt text, audio bytes, file metadata, credentials, raw connection IDs or private artifact content.
 
 ## 7. Required consumer acceptance before enabling
 
