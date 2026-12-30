@@ -70,6 +70,39 @@ def _require_client(client: Any, label: str) -> Any:
     return client
 
 
+def _validate_argument_budget(arguments: dict[str, Any]) -> None:
+    """Bound generic payload shape/size before capability-specific parsing."""
+    if len(arguments) > 64:
+        raise AdapterError("Capability arguments exceed the 64-key limit")
+
+    pending: list[tuple[Any, int]] = [(value, 1) for value in arguments.values()]
+    visited = 0
+    text_bytes = 0
+    binary_bytes = 0
+    while pending:
+        value, depth = pending.pop()
+        visited += 1
+        if visited > 10_000:
+            raise AdapterError("Capability arguments exceed the item-count limit")
+        if depth > 16:
+            raise AdapterError("Capability arguments exceed the nesting limit")
+        if isinstance(value, str):
+            text_bytes += len(value.encode("utf-8"))
+            if text_bytes > 1_048_576:
+                raise AdapterError("Capability text arguments exceed the 1 MiB limit")
+        elif isinstance(value, (bytes, bytearray, memoryview)):
+            binary_bytes += len(value)
+            if binary_bytes > 20 * 1024 * 1024:
+                raise AdapterError("Capability binary arguments exceed the 20 MiB limit")
+        elif isinstance(value, dict):
+            if len(value) > 64:
+                raise AdapterError("Nested capability object exceeds the 64-key limit")
+            pending.extend((key, depth + 1) for key in value)
+            pending.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            pending.extend((item, depth + 1) for item in value)
+
+
 class CapabilityRegistry:
     """Named, bounded adapter entry points with caller-supplied scope checks.
 
@@ -213,6 +246,7 @@ class CapabilityRegistry:
             raise AdapterError("Unknown capability")
         if not isinstance(arguments, dict):
             raise AdapterError("Capability arguments must be an object")
+        _validate_argument_budget(arguments)
         if not isinstance(granted_scopes, (set, frozenset)) or not all(isinstance(scope, str) for scope in granted_scopes):
             raise AdapterError("Granted scopes must be an explicit set of strings")
         missing = capability.required_scopes - granted_scopes
