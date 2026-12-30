@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mr-siavash.invalid/contracts/capabilities/v1/invocation-request.schema.json",
+  "title": "Capability invocation request from canonical EL_AI",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "request_id", "capability_id", "arguments", "consented_to_data_transfer"],
+  "properties": {
+    "contract_version": { "const": "capability-invocation.v1" },
+    "request_id": { "type": "string", "format": "uuid" },
+    "capability_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+){1,5}$",
+      "maxLength": 128
+    },
+    "arguments": { "type": "object", "maxProperties": 64 },
+    "consented_to_data_transfer": { "type": "boolean" }
+  }
+}

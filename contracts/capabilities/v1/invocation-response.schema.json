@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mr-siavash.invalid/contracts/capabilities/v1/invocation-response.schema.json",
+  "title": "Capability invocation response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "request_id", "status"],
+  "properties": {
+    "contract_version": { "const": "capability-result.v1" },
+    "request_id": { "type": "string", "format": "uuid" },
+    "status": { "enum": ["success", "rejected", "failed"] },
+    "result": {},
+    "error_code": {
+      "type": "string",
+      "enum": [
+        "unknown_capability",
+        "scope_denied",
+        "consent_required",
+        "invalid_arguments",
+        "provider_unavailable",
+        "processing_failed"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "success" } }, "required": ["status"] },
+      "then": { "required": ["result"], "not": { "required": ["error_code"] } },
+      "else": { "required": ["error_code"], "not": { "required": ["result"] } }
+    }
+  ]
+}

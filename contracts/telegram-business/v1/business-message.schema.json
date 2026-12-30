@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mr-siavash.invalid/contracts/telegram-business/v1/business-message.schema.json",
+  "title": "Telegram Business message envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "event_type", "update_id", "owner_user_id", "actor", "conversation", "message"],
+  "properties": {
+    "contract_version": { "const": "telegram-business-message.v1" },
+    "event_type": { "const": "business_message" },
+    "update_id": { "type": "integer", "minimum": 1 },
+    "owner_user_id": { "type": "integer", "minimum": 1 },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "is_bot"],
+      "properties": {
+        "user_id": { "type": "integer", "minimum": 1 },
+        "is_bot": { "const": false }
+      }
+    },
+    "conversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chat_id", "chat_type", "connection_ref"],
+      "properties": {
+        "chat_id": { "type": "integer", "minimum": 1 },
+        "chat_type": { "const": "private" },
+        "connection_ref": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message_id", "text"],
+      "properties": {
+        "message_id": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      }
+    }
+  }
+}

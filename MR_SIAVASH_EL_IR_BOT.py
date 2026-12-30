@@ -69,6 +69,14 @@ def _load_cfg():
 
 CFG = _load_cfg()
 def cfg(k, d=None): return CFG.get(k, d)
+
+# Provider secrets from the local SIA.env config are exposed to the Router
+# through process memory only; they are never written back to provider JSON.
+for _provider_key in ("GROQ_API_KEY", "OPENROUTER_API_KEY", "TOGETHER_API_KEY", "HUGGINGFACE_API_KEY"):
+    _configured_secret = CFG.get(_provider_key)
+    if isinstance(_configured_secret, str) and _configured_secret:
+        os.environ.setdefault(_provider_key, _configured_secret)
+
 def cfg_int(k, d=0):
     try: return int(CFG.get(k, d))
     except: return d
@@ -175,11 +183,12 @@ def db_get(k, d=None):
 def db_del(k): db("DELETE FROM settings WHERE key=?", (k,))
 
 # ═══ AI HELPERS ═══
-def ai_ask(prompt, system=None, max_tokens=512, temp=0.7):
-    h = hashlib.sha256(f"{system}::{prompt}::{max_tokens}".encode()).hexdigest()
+def ai_ask(prompt, system=None, max_tokens=512, temp=0.7, chat_id=None):
+    cache_scope = f"{chat_id or 0}::{system}::{prompt}::{max_tokens}::{temp}"
+    h = hashlib.sha256(cache_scope.encode()).hexdigest()
     r = db1("SELECT response,created_at FROM ai_cache WHERE hash=?", (h,))
     if r and time.time() - r["created_at"] < 300: return r["response"]
-    txt, _ = AI.ask(prompt, system)
+    txt, _ = AI.ask(prompt, system, chat_id=chat_id, max_tokens=max_tokens, temperature=temp)
     if not txt: return None
     db("REPLACE INTO ai_cache(hash,response,created_at) VALUES (?,?,?)", (h, txt, time.time()))
     return txt
@@ -190,7 +199,7 @@ def ai_chat(uid, cid, text, max_tokens=350):
     base = db_get("ai_system_prompt", f"تو {OWNER} هستی، فارسی کوتاه و صمیمی. نقطه نذار، ✨ بذار. آخر پیام ✨")
     sys_p = base + (f"\n\nحافظه:\n{mem}" if mem else "")
     full = ("تاریخچه:\n" + "\n".join(f"{h['role']}: {h['content']}" for h in hist) + f"\n\nپیام: {text}") if hist else text
-    ans = ai_ask(full, system=sys_p, max_tokens=max_tokens, temp=0.85)
+    ans = ai_ask(full, system=sys_p, max_tokens=max_tokens, temp=0.85, chat_id=cid)
     if ans:
         db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "user", text[:4000], datetime.now().isoformat()))
         db("INSERT INTO msg_history(user_id,chat_id,role,content,created_at) VALUES (?,?,?,?,?)", (uid, cid, "assistant", ans[:4000], datetime.now().isoformat()))
@@ -797,17 +806,23 @@ def cb_ai_test(call):
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:toggle:"))
 def cb_ai_tog(call):
-    p = AI.get(call.data[10:])
-    if p: p.enabled = not p.enabled; AI._save()
+    name = call.data[10:]
+    p = AI.get(name)
+    if p:
+        AI.update_provider_settings(name, enabled=not p.enabled)
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:up:") or c.data.startswith("ai:dn:"))
 def cb_ai_ord(call):
     up = call.data.startswith("ai:up:"); name = call.data.split(":",2)[2]
-    o = AI.all_sorted(); i = next((x for x,p in enumerate(o) if p.name==name), None)
-    if i is not None:
-        s = i-1 if up else i+1
-        if 0<=s<len(o): o[i].priority, o[s].priority = o[s].priority, o[i].priority; AI._save()
+    ordered = AI.all_sorted()
+    index = next((position for position, provider in enumerate(ordered) if provider.name == name), None)
+    if index is not None:
+        swap_index = index - 1 if up else index + 1
+        if 0 <= swap_index < len(ordered):
+            first, second = ordered[index], ordered[swap_index]
+            AI.update_provider_settings(first.name, priority=second.priority)
+            AI.update_provider_settings(second.name, priority=first.priority)
     cb_ai_prov(call)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("ai:del:"))
@@ -916,18 +931,44 @@ def _wz_key(m):
     try: bot.delete_message(m.chat.id, m.message_id)
     except: pass
     if d:
-        AI.add(Provider(name=d["name"], kind=d["kind"], base_url=d["url"], model=d["model"], api_key=k, priority=50))
-        bot.reply_to(m, f"✅ `{d['name']}` اضافه شد", reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏠 AI", callback_data="ai:home")))
+        try:
+            AI.add(Provider(name=d["name"], kind=d["kind"], base_url=d["url"], model=d["model"], api_key=k, priority=50))
+        except (RuntimeError, ValueError):
+            bot.send_message(m.chat.id, "❌ ذخیره امن کلید ممکن نیست؛ یک Keyring معتبر یا متغیر محیطی Provider تنظیم کن")
+            return
+        bot.send_message(
+            m.chat.id,
+            f"✅ `{d['name']}` اضافه شد",
+            reply_markup=InlineKeyboardMarkup().add(InlineKeyboardButton("🏠 AI", callback_data="ai:home")),
+            parse_mode="Markdown",
+        )
 
 def _setm(m, n):
-    p = AI.get(n)
-    if p and m.text: p.model = m.text.strip(); AI._save(); bot.reply_to(m, "✅")
+    if not AI.get(n) or not m.text:
+        return
+    try:
+        AI.update_provider_settings(n, model=m.text.strip())
+        bot.reply_to(m, "✅ مدل ذخیره شد")
+    except (TypeError, ValueError):
+        bot.reply_to(m, "❌ نام مدل نامعتبر است")
 def _setk(m, n):
     p = AI.get(n)
-    if p and m.text: p.api_key = "" if m.text.strip().lower()=="none" else m.text.strip(); AI._save()
-    try: bot.delete_message(m.chat.id, m.message_id)
-    except: pass
-    bot.reply_to(m, "✅")
+    result = "❌ ذخیره امن انجام نشد؛ Keyring معتبر سیستم‌عامل در دسترس نیست"
+    if p and m.text:
+        try:
+            if m.text.strip().lower() == "none":
+                AI.remove_api_key(n)
+                result = "✅ کلید محلی حذف شد"
+            else:
+                AI.set_api_key(n, m.text.strip())
+                result = "✅ کلید در فضای امن سیستم ذخیره شد"
+        except (RuntimeError, ValueError):
+            result = "❌ ذخیره امن ممکن نیست؛ از متغیر محیطی مختص Provider استفاده کن"
+    try:
+        bot.delete_message(m.chat.id, m.message_id)
+    except Exception:
+        pass
+    bot.send_message(m.chat.id, result)
 def _setp(m, n):
     if m.text and m.text.strip().isdigit():
         p = AI.get(n)
